@@ -355,6 +355,7 @@ function MissionBrowserBody(props: {
 					<Button
 						size="icon-sm"
 						variant="ghost"
+						className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 						onClick={() => void refetch()}
 						disabled={loading}
 						title="Refresh missions"
@@ -379,14 +380,14 @@ function MissionBrowserBody(props: {
 					onChange={(event) => setNewName(event.target.value)}
 					placeholder="New mission name"
 					aria-label="New mission name"
-					className="h-8 min-w-0 flex-1 text-xs"
+					className="h-8 min-w-0 flex-1 text-xs any-pointer-coarse:h-11"
 					disabled={busy || !props.saveDef}
 				/>
 				<Button
 					type="submit"
 					size="sm"
 					variant="outline"
-					className="shrink-0"
+					className="shrink-0 any-pointer-coarse:min-h-11"
 					disabled={busy || !props.saveDef}
 					title="Create mission"
 					aria-label="Create mission"
@@ -442,7 +443,7 @@ function MissionBrowserBody(props: {
 									<button
 										type="button"
 										aria-pressed={selected}
-										className="flex-1 min-w-0 self-stretch p-2 text-left rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+										className="flex-1 min-w-0 self-stretch p-2 text-left any-pointer-coarse:min-h-11 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 										onClick={() =>
 											setSelectedMission(row.mission_id)
 										}
@@ -465,6 +466,7 @@ function MissionBrowserBody(props: {
 									<Button
 										size="icon-sm"
 										variant="ghost"
+										className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 										disabled={busy || !props.saveDef}
 										title="Duplicate"
 										aria-label={`Duplicate "${row.name}"`}
@@ -477,7 +479,7 @@ function MissionBrowserBody(props: {
 									<Button
 										size="icon-sm"
 										variant="ghost"
-										className="text-destructive hover:text-destructive"
+										className="text-destructive hover:text-destructive any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 										disabled={busy || !props.deleteDef}
 										title="Delete"
 										aria-label={`Delete "${row.name}"`}

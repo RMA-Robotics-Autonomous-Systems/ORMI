@@ -493,7 +493,7 @@ type MapContext = "map-editor" | "mission";
  * `flex-1`, which splits a group into equal columns — fine for "On / Off", but it
  * squeezes the longest label ("Geofence", "Rectangle") against its borders.
  */
-const TOGGLE_ITEM_CLASS = "flex-none px-2.5";
+const TOGGLE_ITEM_CLASS = "flex-none px-2.5 any-pointer-coarse:min-h-11";
 
 /**
  * What Save mission does, worded as the assets panel and the node editor word
@@ -1621,9 +1621,10 @@ function OverlayToggle(props: {
 }) {
 	const controlId = `c2-overlay-${props.id}`;
 	return (
-		<div className="flex items-center gap-2">
+		<div className="flex items-center gap-2 any-pointer-coarse:min-h-11">
 			<Checkbox
 				id={controlId}
+				className="any-pointer-coarse:size-5"
 				checked={props.checked}
 				onCheckedChange={props.onToggle}
 			/>
@@ -1674,7 +1675,7 @@ function LiveLayersPanel(props: {
 				<Button
 					size="icon-sm"
 					variant="ghost"
-					className="shrink-0"
+					className="shrink-0 any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 					aria-label="Close layers"
 					onClick={props.onClose}
 				>
@@ -2133,7 +2134,7 @@ function SavePrompt({
 					}
 				}}
 				placeholder="Feature name"
-				className="h-8"
+				className="h-8 any-pointer-coarse:h-11"
 			/>
 			<Select
 				value={props.featureType}
@@ -2141,7 +2142,10 @@ function SavePrompt({
 					props.onChange({ featureType: value as FeatureType })
 				}
 			>
-				<SelectTrigger size="sm" className="w-full">
+				<SelectTrigger
+					size="sm"
+					className="w-full any-pointer-coarse:min-h-11"
+				>
 					<SelectValue placeholder="Feature type" />
 				</SelectTrigger>
 				<SelectContent>
@@ -2172,7 +2176,10 @@ function SavePrompt({
 						})
 					}
 				>
-					<SelectTrigger size="sm" className="w-full">
+					<SelectTrigger
+						size="sm"
+						className="w-full any-pointer-coarse:min-h-11"
+					>
 						<SelectValue placeholder="Category" />
 					</SelectTrigger>
 					<SelectContent>
@@ -6526,6 +6533,7 @@ function MissionMapBody(props: {
 							size="sm"
 							variant={drawArmed ? "default" : "outline"}
 							aria-pressed={drawArmed}
+							className="any-pointer-coarse:min-h-11"
 							disabled={!canEdit}
 							onClick={toggleDraw}
 						>
@@ -6539,6 +6547,7 @@ function MissionMapBody(props: {
 							size={compactToolbar ? "icon-sm" : "sm"}
 							variant={snapEnabled ? "secondary" : "outline"}
 							aria-pressed={snapEnabled}
+							className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 							aria-label="Snap"
 							title={
 								snapEnabled
@@ -6626,7 +6635,7 @@ function MissionMapBody(props: {
 					>
 						<SelectTrigger
 							size="sm"
-							className="w-44 max-w-full"
+							className="w-44 max-w-full any-pointer-coarse:min-h-11"
 							title={
 								missionMapFixed
 									? "Map locked to this mission"
@@ -6649,6 +6658,7 @@ function MissionMapBody(props: {
 								size={compactToolbar ? "icon-sm" : "sm"}
 								variant="outline"
 								aria-label="New map"
+								className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 								title={
 									missionMapFixed
 										? "Map locked to this mission"
@@ -6667,7 +6677,7 @@ function MissionMapBody(props: {
 							<Button
 								size="icon-sm"
 								variant="outline"
-								className="text-destructive"
+								className="text-destructive any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 								disabled={
 									busy ||
 									!selectedMap ||
@@ -6715,7 +6725,7 @@ function MissionMapBody(props: {
 							>
 								<SelectTrigger
 									size="sm"
-									className="w-40 max-w-full"
+									className="w-40 max-w-full any-pointer-coarse:min-h-11"
 									aria-label="Feature type to draw"
 								>
 									<SelectValue placeholder="Feature type" />
@@ -6745,6 +6755,7 @@ function MissionMapBody(props: {
 												<Button
 													size="sm"
 													variant="outline"
+													className="any-pointer-coarse:min-h-11"
 													disabled={
 														busy ||
 														!importGeofence ||
@@ -6812,7 +6823,7 @@ function MissionMapBody(props: {
 				<Button
 					size="sm"
 					variant={overlaysOpen ? "secondary" : "outline"}
-					className="ml-auto"
+					className="ml-auto any-pointer-coarse:min-h-11"
 					aria-pressed={overlaysOpen}
 					onClick={() => setOverlaysOpen((open) => !open)}
 				>
@@ -6835,6 +6846,7 @@ function MissionMapBody(props: {
 						<Button
 							size="sm"
 							variant="outline"
+							className="any-pointer-coarse:min-h-11"
 							disabled={
 								busy ||
 								missionConfig == null ||
@@ -6937,6 +6949,7 @@ function MissionMapBody(props: {
 									<Button
 										size="sm"
 										variant="outline"
+										className="any-pointer-coarse:min-h-11"
 										title="Copy into the mission"
 										onClick={() =>
 											importIntoMission(pickedFeature)
@@ -6948,7 +6961,7 @@ function MissionMapBody(props: {
 									<Button
 										size="icon-sm"
 										variant="outline"
-										className="text-destructive"
+										className="text-destructive any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 										title="Delete feature"
 										aria-label="Delete feature"
 										disabled={busy}

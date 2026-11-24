@@ -343,6 +343,7 @@ function MissionAssetsBody(props: {
 						<Button
 							size="icon-sm"
 							variant="ghost"
+							className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 							title="Import into mission"
 							aria-label="Import into mission"
 							onClick={(event) => {
@@ -471,6 +472,7 @@ function MissionAssetsBody(props: {
 					<Button
 						size="sm"
 						variant="outline"
+						className="any-pointer-coarse:min-h-11"
 						disabled={pending !== null || !props.saveDef}
 						onClick={() => void save()}
 					>
@@ -503,7 +505,8 @@ function MissionAssetsBody(props: {
 				    it. `expandAll` with a starting id opens every group. */}
 				<TreeView
 					key={`${missionId}:${treeSelection ?? ""}`}
-					className="p-0"
+					// Every row (branch and leaf carry `group`) under a finger.
+					className="p-0 any-pointer-coarse:[&_.group]:min-h-11"
 					data={data}
 					expandAll
 					initialSelectedItemId={treeSelection ?? "group:waypoint"}
@@ -557,7 +560,7 @@ function MissionAssetsBody(props: {
 						    the old name back. */}
 						<Input
 							key={`${selected}:${String(selectedFeature.properties?.name ?? "")}`}
-							className="h-7 flex-1"
+							className="h-7 flex-1 any-pointer-coarse:h-11"
 							defaultValue={String(
 								selectedFeature.properties?.name ?? "",
 							)}
@@ -585,7 +588,7 @@ function MissionAssetsBody(props: {
 						<Button
 							size="icon-sm"
 							variant="ghost"
-							className="text-destructive"
+							className="text-destructive any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 							title={
 								selectedUses.length > 0
 									? `Remove from mission (used by ${selectedUses.length} graph node${selectedUses.length === 1 ? "" : "s"})`

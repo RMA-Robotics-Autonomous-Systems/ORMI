@@ -416,6 +416,20 @@ const PORT_DOT_SIZE = 10;
 const PORT_HIT_SIZE = 22;
 
 /**
+ * The port hit area under a finger: 44 px, set on the handle as
+ * `--port-hit`, which {@link portHitStyle} reads. The dot keeps its size.
+ */
+const PORT_HIT_COARSE_CLASS = "any-pointer-coarse:[--port-hit:44px]";
+
+/**
+ * Every control in a panel at 44 px under a finger: buttons (toggles and
+ * select triggers are buttons) and text fields. A checkbox keeps its shape
+ * and grows to 20 px. Mouse layouts keep their density.
+ */
+const COARSE_CONTROLS_CLASS =
+	"any-pointer-coarse:[&_button:not([data-slot=checkbox])]:min-h-11 any-pointer-coarse:[&_[data-slot=input]]:h-11 any-pointer-coarse:[&_[data-slot=checkbox]]:size-5";
+
+/**
  * The handle element: a transparent, centred hit target.
  *
  * @param side - Which edge of the node it sits on.
@@ -423,11 +437,12 @@ const PORT_HIT_SIZE = 22;
  */
 function portHitStyle(side: "left" | "right") {
 	const shift = side === "left" ? "-50%" : "50%";
+	const size = `var(--port-hit, ${PORT_HIT_SIZE}px)`;
 	return {
-		width: PORT_HIT_SIZE,
-		height: PORT_HIT_SIZE,
-		minWidth: PORT_HIT_SIZE,
-		minHeight: PORT_HIT_SIZE,
+		width: size,
+		height: size,
+		minWidth: size,
+		minHeight: size,
 		background: "transparent",
 		border: "none",
 		borderRadius: 999,
@@ -579,7 +594,7 @@ function GraphHandle(props: {
 			position={side === "source" ? Position.Right : Position.Left}
 			id={port.id}
 			style={portHitStyle(side === "source" ? "right" : "left")}
-			className="focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+			className={`focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${PORT_HIT_COARSE_CLASS}`}
 			tabIndex={0}
 			role="button"
 			aria-label={`${nodeLabel}: ${what} ${direction} (${PORT_TYPE_LABEL[port.type]}). Enter to link.`}
@@ -2890,7 +2905,9 @@ function MissionGraphEditorBody(props: {
 			{...editorPanelProps("graph", panelId)}
 		>
 			{/* Toolbar */}
-			<div className="flex items-center gap-1.5 p-2 border-b shrink-0 flex-wrap min-w-0">
+			<div
+				className={`flex items-center gap-1.5 p-2 border-b shrink-0 flex-wrap min-w-0 ${COARSE_CONTROLS_CLASS}`}
+			>
 				{/* A mission NAME is a name, so free text is right. It writes
 				    through to the shared draft, the same store and the same
 				    save mechanics the map uses. */}
@@ -3198,6 +3215,7 @@ function MissionGraphEditorBody(props: {
 				<Button
 					size="icon-sm"
 					variant="outline"
+					className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 					aria-label="Reload graph"
 					disabled={busy}
 					onClick={() => void reload()}
@@ -3355,7 +3373,7 @@ function MissionGraphEditorBody(props: {
 								<button
 									type="button"
 									aria-label="Dismiss"
-									className="shrink-0 rounded focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+									className="shrink-0 rounded flex items-center justify-center any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 									onClick={() => setDropNotice(null)}
 								>
 									<X className="size-3" />
@@ -3398,7 +3416,7 @@ function MissionGraphEditorBody(props: {
 										// is operable from the keyboard the moment
 										// it opens.
 										autoFocus={index === 0}
-										className="rounded px-2 py-1 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+										className="rounded px-2 py-1 text-left any-pointer-coarse:min-h-11 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 										onClick={() =>
 											createFromDrop(dropMenu, choice)
 										}
@@ -3419,7 +3437,7 @@ function MissionGraphEditorBody(props: {
 					    the node being named. */}
 					{selectedNode && (
 						<div
-							className="shrink-0 border-l flex flex-col min-h-0 nokey"
+							className={`shrink-0 border-l flex flex-col min-h-0 nokey ${COARSE_CONTROLS_CLASS}`}
 							style={{ width: INSPECTOR_WIDTH }}
 							role="region"
 							aria-label="Node details"
@@ -3433,6 +3451,7 @@ function MissionGraphEditorBody(props: {
 									<Button
 										variant="ghost"
 										size="icon-sm"
+										className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 										aria-label="Close"
 										title="Close"
 										onClick={clearSelection}
@@ -3832,7 +3851,7 @@ function ConditionEditor(props: {
 						</div>
 					)}
 
-					<Label className="flex items-center gap-2 text-[11px] font-normal">
+					<Label className="flex items-center gap-2 text-[11px] font-normal any-pointer-coarse:min-h-11">
 						<Checkbox
 							disabled={readOnly}
 							checked={condition.negate}

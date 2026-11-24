@@ -105,8 +105,10 @@ describe("house conventions, in the class strings", () => {
 		for (const file of PANELS) {
 			for (const props of openingTags(source(file), "Button")) {
 				if (!props.includes('size="icon-sm"')) continue;
+				// `min-h-*` / `min-w-*` only ever grow the target (the 44 px
+				// coarse-pointer floor), so they are not an override.
 				expect(`${file}: ${props}`).not.toMatch(
-					/className="[^"]*\b(?:h|w|size)-\d/,
+					/className="[^"]*(?<![\w-])(?:h|w|size)-\d/,
 				);
 			}
 		}

@@ -105,6 +105,7 @@ export function MapLayersSection(props: { className?: string }) {
 							<Button
 								size="icon-sm"
 								variant="ghost"
+								className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 								aria-pressed={hidden}
 								aria-label={
 									hidden ? `Show ${label}` : `Hide ${label}`
@@ -119,6 +120,7 @@ export function MapLayersSection(props: { className?: string }) {
 							<Button
 								size="icon-sm"
 								variant="ghost"
+								className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
 								aria-pressed={locked}
 								aria-label={
 									locked ? `Unlock ${label}` : `Lock ${label}`

@@ -386,7 +386,7 @@ function CommandButton(props: {
 			disabled={!props.enabled || props.pending}
 			onClick={props.onClick}
 			title={props.title}
-			className={`flex-1 min-w-fit ${accent}`}
+			className={`flex-1 min-w-fit any-pointer-coarse:min-h-11 ${accent}`}
 		>
 			{props.pending ? <Loader2 className="animate-spin" /> : props.icon}
 			{props.label}
@@ -428,7 +428,7 @@ function UnconfirmedNotice(props: {
 			<Button
 				size="sm"
 				variant="ghost"
-				className="shrink-0"
+				className="shrink-0 any-pointer-coarse:min-h-11"
 				onClick={() => props.onDismiss(pending.missionId)}
 			>
 				Dismiss

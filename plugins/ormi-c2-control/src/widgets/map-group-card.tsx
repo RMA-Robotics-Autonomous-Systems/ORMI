@@ -188,7 +188,7 @@ export function GroupCard({
 			>
 				<SelectTrigger
 					size="sm"
-					className="w-full"
+					className="w-full any-pointer-coarse:min-h-11"
 					aria-label="Type of the selected features"
 				>
 					<SelectValue placeholder="Mixed types" />
@@ -221,7 +221,7 @@ export function GroupCard({
 				>
 					<SelectTrigger
 						size="sm"
-						className="w-full"
+						className="w-full any-pointer-coarse:min-h-11"
 						aria-label="Category of the selected features"
 					>
 						<SelectValue placeholder="Mixed categories" />
