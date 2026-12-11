@@ -118,17 +118,23 @@ Use `export.tsx` if the file contains JSX. Add `"use client"` when the definitio
 
 ## 4. Widgets and datasources
 
-- **Widgets** that need a specific datasource type must declare that dependency in their definition and the plugin removes them in a `WIDGET_LIST_WITH_DATASOURCE` filter when none is configured (Pattern 8 in `AGENTS.md`). Use `@workspace/ormi-jsonforms` for the widget's configuration schema.
+- **Widgets** that need a specific datasource type must declare that dependency in their definition and the plugin removes them in a `WIDGET_LIST_WITH_DATASOURCE` filter when none is configured (pattern 8). Use `@workspace/ormi-jsonforms` for the widget's configuration schema.
 - **Datasource providers**: use a plain lifecycle component when the context value is null/unused; use a Context provider (via `createSafeContext` from `@workspace/utils`) only when children consume shared reactive state such as a connection status or client instance (Pattern 5).
-- Read the core docs before wiring data: `apps/web/content/docs/{Data-Flow,Plugin-System,Widgets}.md`.
+- Read the core docs before wiring data: `apps/web/content/docs/{Data-Flow,Plugin-System,Widgets}.md`, and the area rules in `.claude/rules/` (`plugins.md`, `widgets.md`, `datasources.md`, `topics.md`, `ui.md`).
+- **Topic routing**: if a click on a topic in the topic list should open one of your widgets, register a `TopicClaim` on `PluginsHooks.TOPIC_ROUTING_CLAIMS` (see `plugins/ormi-std-widgets/src/index.ts`). `dataRequirements` alone only makes the widget selectable in pickers. A `TopicSelect` that publishes declares `direction: "publish"`.
+- **Definitions valid on open**: every `schema.required` property has a value in `data` or a schema `default`; topics stay out of `required`. `apps/web/__tests__/definition-defaults.test.tsx` checks this for every registered widget and datasource.
+- **Datasource providers** call `getDatasourceSubscriptionRegistry(pluginsManager)` before firing `DATASOURCE_READY`, and key their connection effect on settings content, not identity.
+- **Workers** import runtime values only from worker-safe subpaths (`.claude/rules/datasources.md`).
+- **A plugin page** (a preconfigured arrangement of your panels) follows the plugin-page rule in `.claude/rules/widgets.md`; factories it seeds carry `"use no memo"`.
 
 ## 5. Wire into the monorepo and verify
 
-1. Registration is generated, not hand-written. `plugin-init` (`packages/utils/src/cli/commands/init.ts`, run by `apps/web`'s `dev`, `build`, `test` and `typecheck` scripts) scans `node_modules` for packages whose `package.json` has `"ormi_plugin": true` and regenerates `apps/web/ormi-plugins.ts`. A package without the marker is skipped silently and the plugin never loads. A plugin that only fabricates data (synthetic sources, benchmark fixtures) also sets `"ormi_plugin_dev_only": true`, which drops it from the registry under `--production` (the `build` script) unless `ORMI_DEV_PLUGINS=1` (see the development-only plugins rule in `AGENTS.md`).
+1. Registration is generated, not hand-written. `plugin-init` (`packages/utils/src/cli/commands/init.ts`, run by `apps/web`'s `dev`, `build`, `test` and `typecheck` scripts) scans `node_modules` for packages whose `package.json` has `"ormi_plugin": true` and regenerates `apps/web/ormi-plugins.ts`. A package without the marker is skipped silently and the plugin never loads. A plugin that only fabricates data (synthetic sources, benchmark fixtures) also sets `"ormi_plugin_dev_only": true`, which drops it from the registry under `--production` (the `build` script) unless `ORMI_DEV_PLUGINS=1` (see the development-only plugins rule in `.claude/rules/datasources.md`).
 2. Add the package name to `transpilePackages` **and** to `devSourceAliases` in `apps/web/next.config.mjs` (one alias per `exports` entry, pointing at `src`); without the alias, `next dev` serves the prebuilt `dist/` and edits to `src` do nothing.
 3. Install workspace deps: `bun install`.
-4. Validate: `bun run typecheck`, `bun run lint`, and `bun run build` (Turbo-cached). Add Bun tests for non-trivial logic and run `bun run test`.
-5. Keep the change minimal and self-contained; do not touch `packages/ormi-core`.
+4. Add `src/ui-copy.test.ts`, copied from `plugins/ormi-std-widgets/src/ui-copy.test.ts` (the shared em-dash scan every plugin runs).
+5. Validate: `bun run typecheck`, `bun run lint`, and `bun run build` (Turbo-cached). Add Bun tests for non-trivial logic and run `bun run test`. Open a workspace in the browser, add the datasource and each widget, and check the config dialog opens without validation errors.
+6. Keep the change minimal and self-contained; do not touch `packages/ormi-core`. Record the new plugin in `ormi-doc/` (knowledge file + LikeC4 model), per the architecture lockstep rule.
 
 ## Checklist
 
@@ -138,5 +144,8 @@ Use `export.tsx` if the file contains JSX. Add `"use client"` when the definitio
 - [ ] Widgets declare datasource dependencies; datasource provider style matches Pattern 5.
 - [ ] `package.json` has `"ormi_plugin": true` (plus `"ormi_plugin_dev_only": true` for fixtures), exports `./dist`; workspace deps use `workspace:*`.
 - [ ] Added to `transpilePackages` and `devSourceAliases` in `apps/web/next.config.mjs`; `apps/web/ormi-plugins.ts` lists it after `bun run plugin-init`.
-- [ ] `typecheck`, `lint`, and `build` pass; tests added where it matters.
+- [ ] Topic claims registered for widgets a topic click should open; publish slots marked.
+- [ ] `src/ui-copy.test.ts` present; `definition-defaults` test passes.
+- [ ] `typecheck`, `lint`, `test` and `build` pass; the plugin works in a browser.
+- [ ] `ormi-doc/` updated.
 - [ ] No core changes, no hardcoded secrets.

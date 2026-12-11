@@ -4,11 +4,11 @@
 > wins — update it and the LikeC4 model in lockstep on structural changes.
 
 **This is a pointer doc, not a copy.** The single source of truth for coding
-standards is the repo root **`AGENTS.md`** — it owns the monorepo placement rules,
-the Core Immutability Rule, the required implementation patterns, the workflow,
-and the Definition of Done. Read it directly; do not restate the patterns here.
+standards is the repo root **`AGENTS.md`** (placement, the always-on rules, the
+implementation patterns, Definition of Done) plus the path-scoped area rules in
+**`.claude/rules/`** it indexes. Read them directly; do not restate the patterns here.
 
-The implementation patterns (see `AGENTS.md` for each in full):
+The implementation patterns (examples in `.claude/rules/server.md` and `plugins.md`):
 
 1. API responses via `apiResponse(data, status)` — never raw `Response`/`NextResponse.json`.
 2. Zod validation on every mutating route (POST/PUT/PATCH/DELETE).
@@ -23,7 +23,7 @@ The implementation patterns (see `AGENTS.md` for each in full):
 
 ## Knowledge-base-specific rules worth surfacing
 
-These are architectural invariants that live in `AGENTS.md`'s guardrails but
+These are architectural invariants that live in `AGENTS.md` and `.claude/rules/` but
 recur across this knowledge base — captured here as short pointers with _why_.
 
 | Rule                                         | Why it matters                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
