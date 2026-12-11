@@ -100,15 +100,21 @@ export default function TopicMarker(props: {
 		hasData &&
 		show && (
 			<Marker longitude={location[1]} latitude={location[0]}>
-				<div>
+				{/* The marker box is the icon alone, so MapLibre's centre anchor
+				    puts the position on the icon; the label hangs below it out
+				    of flow instead of pulling the anchor down. */}
+				<div className="relative size-8">
 					{/* eslint-disable-next-line @next/next/no-img-element */}
 					<img
 						width={32}
 						height={32}
+						className="block"
 						src={createAvatarDataUri("bottts", props.instanceId)}
 						alt={`Marker for ${props.name}`}
 					/>
-					<p style={{ textAlign: "center" }}>{props.name}</p>
+					<p className="absolute top-full left-1/2 -translate-x-1/2 text-center whitespace-nowrap">
+						{props.name}
+					</p>
 				</div>
 			</Marker>
 		)

@@ -158,6 +158,7 @@ export function MapLayersSection(props: { className?: string }) {
 									)}
 									<button
 										type="button"
+										data-map-feature-id={feature.featureId}
 										className={`min-w-0 flex-1 truncate rounded-sm px-2 py-1 text-left text-xs any-pointer-coarse:min-h-11 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none ${hidden ? "text-muted-foreground" : ""}`}
 										title={feature.name}
 										onClick={() =>

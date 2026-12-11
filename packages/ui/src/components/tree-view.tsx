@@ -196,6 +196,7 @@ const TreeNode = ({
 				>
 					<AccordionPrimitive.Item value={item.id}>
 						<AccordionTrigger
+							data-tree-item-id={item.id}
 							className={cn(
 								treeVariants(),
 								selectedItemId === item.id &&
@@ -268,6 +269,7 @@ const TreeLeaf = React.forwardRef<
 		return (
 			<div
 				ref={ref}
+				data-tree-item-id={item.id}
 				className={cn(
 					"ml-5 flex text-left items-center py-2 cursor-pointer before:right-1",
 					treeVariants(),

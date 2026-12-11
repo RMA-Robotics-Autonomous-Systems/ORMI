@@ -17,6 +17,7 @@ import {
 	clearEditorSelection,
 	getEditorSelection,
 	requestReveal,
+	type SelectionOwner,
 	setEditorSelection,
 	subscribeReveal,
 	useSelectedIds,
@@ -32,6 +33,8 @@ export interface AssetRef {
 export interface AssetFocusRequest extends AssetRef {
 	/** Increases with every request. */
 	seq: number;
+	/** The panel that asked from its context menu, if one did. */
+	from?: SelectionOwner;
 }
 
 /**
@@ -78,9 +81,14 @@ export function getSelectedAsset(): AssetRef | null {
 export function subscribeAssetFocus(
 	listener: (request: AssetFocusRequest) => void,
 ): () => void {
-	return subscribeReveal(({ item, seq }) => {
+	return subscribeReveal(({ item, seq, from }) => {
 		if (item.kind !== "asset") return;
-		listener({ missionId: item.missionId, featureId: item.id, seq });
+		listener({
+			missionId: item.missionId,
+			featureId: item.id,
+			seq,
+			...(from ? { from } : {}),
+		});
 	});
 }
 

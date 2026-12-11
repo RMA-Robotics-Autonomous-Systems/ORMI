@@ -53,6 +53,12 @@ export interface RevealRequest {
 	item: SelItem;
 	/** Increases with every request, so a repeated one is told from a stale one. */
 	seq: number;
+	/**
+	 * The panel that asked, when one did from its own context menu ("Show
+	 * in list", "Show on map"): a panel ignores a request it made itself,
+	 * and such a request only moves a view, never the selection.
+	 */
+	from?: SelectionOwner;
 }
 
 /** Nothing selected. */
@@ -169,10 +175,15 @@ export function subscribeEditorSelection(listener: () => void): () => void {
 /**
  * Ask every panel that shows an item to bring it into view. Does not select.
  * @param item - The item.
+ * @param from - The panel asking from its context menu, if one is.
  */
-export function requestReveal(item: SelItem): void {
+export function requestReveal(item: SelItem, from?: SelectionOwner): void {
 	seq += 1;
-	const request = { item: { ...item }, seq };
+	const request: RevealRequest = {
+		item: { ...item },
+		seq,
+		...(from ? { from } : {}),
+	};
 	for (const listener of revealListeners) listener(request);
 }
 
