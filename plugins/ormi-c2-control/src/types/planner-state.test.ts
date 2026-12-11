@@ -4,19 +4,27 @@ import {
 	PlannerStateCode,
 	missionPlannerState,
 	parsePlannerState,
-	plannerBelongsToMission,
-	plannerMissionId,
 	plannerStateFromCode,
 	plannerStateSignature,
 } from "./planner-state";
 
-/** A `centralized_msgs/msg/PlannerState` as rosbridge delivers it. */
+/**
+ * A `centralized_msgs/msg/PlannerState` as rosbridge delivers it. Its
+ * `mission_id` defaults to the part of the id before the first `:`, which is
+ * how the C2 names a step's planner today; tests that matter pass it apart.
+ */
 function planner(
 	planner_id: string,
 	state: number,
 	plan_version: number[] = [],
-): { planner_id: string; state: number; plan_version: number[] } {
-	return { planner_id, state, plan_version };
+	mission_id: string = planner_id.split(":")[0] ?? "",
+): {
+	planner_id: string;
+	mission_id: string;
+	state: number;
+	plan_version: number[];
+} {
+	return { planner_id, mission_id, state, plan_version };
 }
 
 /** A `centralized_msgs/msg/PlannerStates` message. */
@@ -66,9 +74,21 @@ describe("parsePlannerState", () => {
 				),
 			),
 		).toEqual({
-			[`${MISSION}:s1:1`]: { state: "planned", planVersion: 3 },
-			[`${MISSION}:s2:2`]: { state: "planning", planVersion: null },
-			[`${OTHER}:s1:1`]: { state: "failed", planVersion: null },
+			[`${MISSION}:s1:1`]: {
+				missionId: MISSION,
+				state: "planned",
+				planVersion: 3,
+			},
+			[`${MISSION}:s2:2`]: {
+				missionId: MISSION,
+				state: "planning",
+				planVersion: null,
+			},
+			[`${OTHER}:s1:1`]: {
+				missionId: OTHER,
+				state: "failed",
+				planVersion: null,
+			},
 		});
 	});
 
@@ -85,7 +105,9 @@ describe("parsePlannerState", () => {
 					planner("c:s:1", PlannerStateCode.PLANNED, [1]),
 				),
 			),
-		).toEqual({ "c:s:1": { state: "planned", planVersion: 1 } });
+		).toEqual({
+			"c:s:1": { missionId: "c", state: "planned", planVersion: 1 },
+		});
 	});
 
 	it("does not read the old mission_id field", () => {
@@ -117,15 +139,47 @@ describe("parsePlannerState", () => {
 	});
 });
 
-describe("plannerBelongsToMission", () => {
-	it("matches a step planner of the mission", () => {
-		expect(plannerBelongsToMission(`${MISSION}:s1:4`, MISSION)).toBe(true);
-		expect(plannerBelongsToMission(MISSION, MISSION)).toBe(true);
+describe("parsePlannerState mission_id", () => {
+	it("reads the mission from mission_id, never from planner_id", () => {
+		const map = parsePlannerState(
+			states(
+				planner(`${OTHER}:s1:1`, PlannerStateCode.NONE, [], MISSION),
+			),
+		);
+		expect(map[`${OTHER}:s1:1`]?.missionId).toBe(MISSION);
+		expect(missionPlannerState(map, MISSION)).toBe("planning");
+		expect(missionPlannerState(map, OTHER)).toBeNull();
 	});
 
-	it("does not match another mission or a longer id sharing the prefix", () => {
-		expect(plannerBelongsToMission(`${OTHER}:s1:4`, MISSION)).toBe(false);
-		expect(plannerBelongsToMission("m10:s1:1", "m1")).toBe(false);
+	it("lower-cases the mission id", () => {
+		const map = parsePlannerState(
+			states(
+				planner(
+					"p1",
+					PlannerStateCode.PLANNED,
+					[1],
+					MISSION.toUpperCase(),
+				),
+			),
+		);
+		expect(map.p1?.missionId).toBe(MISSION);
+	});
+
+	it("keeps a planner with an empty or missing mission_id, attributed to no mission", () => {
+		const map = parsePlannerState(
+			states(
+				planner(
+					`${MISSION}:s1:1`,
+					PlannerStateCode.PLAN_FAILED,
+					[],
+					"",
+				),
+				{ planner_id: `${MISSION}:s2:2`, state: PlannerStateCode.NONE },
+			),
+		);
+		expect(map[`${MISSION}:s1:1`]?.missionId).toBeNull();
+		expect(map[`${MISSION}:s2:2`]?.missionId).toBeNull();
+		expect(missionPlannerState(map, MISSION)).toBeNull();
 	});
 });
 
@@ -167,8 +221,8 @@ describe("missionPlannerState", () => {
 });
 
 describe("plannerStateSignature", () => {
-	const a = { state: "planned" as const, planVersion: 1 };
-	const b = { state: "planning" as const, planVersion: null };
+	const a = { missionId: "m", state: "planned" as const, planVersion: 1 };
+	const b = { missionId: "m", state: "planning" as const, planVersion: null };
 
 	it("is identical for identical maps regardless of key order", () => {
 		expect(plannerStateSignature({ x: a, y: b })).toBe(
@@ -186,6 +240,12 @@ describe("plannerStateSignature", () => {
 		);
 	});
 
+	it("differs when a planner's mission changes", () => {
+		expect(plannerStateSignature({ x: { ...a, missionId: "n" } })).not.toBe(
+			plannerStateSignature({ x: a }),
+		);
+	});
+
 	it("differs when a planner is added or removed", () => {
 		expect(plannerStateSignature({ x: a })).not.toBe(
 			plannerStateSignature({ x: a, y: b }),
@@ -194,20 +254,5 @@ describe("plannerStateSignature", () => {
 
 	it("is empty for an empty map", () => {
 		expect(plannerStateSignature({})).toBe("");
-	});
-});
-
-describe("plannerMissionId", () => {
-	const mission = "3f2b8c1e-9a4d-4e6f-8b21-0c5d7e9f1a2b";
-
-	it("reads the mission uuid off a step planner id", () => {
-		expect(plannerMissionId(`${mission}:step-2:0`)).toBe(mission);
-		expect(plannerMissionId(mission.toUpperCase())).toBe(mission);
-	});
-
-	it("names no mission when the id does not start with a uuid", () => {
-		expect(plannerMissionId("planner_1")).toBeNull();
-		expect(plannerMissionId("m1:step:0")).toBeNull();
-		expect(plannerMissionId("")).toBeNull();
 	});
 });

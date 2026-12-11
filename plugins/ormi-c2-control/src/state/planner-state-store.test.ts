@@ -15,6 +15,7 @@ function published(...planners: [string, number][]) {
 	return parsePlannerState({
 		planners: planners.map(([planner_id, state]) => ({
 			planner_id,
+			mission_id: planner_id.split(":")[0],
 			state,
 			plan_version: [],
 		})),

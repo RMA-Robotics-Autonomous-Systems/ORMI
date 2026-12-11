@@ -5,6 +5,7 @@
  * ```
  * PlannerState[] planners
  *   string     planner_id    # as in CreatePlanner
+ *   string     mission_id    # the mission this planner serves
  *   uint8      state         # NONE = 0, PLANNED = 1, PLAN_FAILED = 3
  *   int32[<=1] plan_version  # empty while the planner has no plan
  * ```
@@ -13,9 +14,10 @@
  * always complete, so a planner missing from it is gone.
  *
  * A planner is one STEP of a mission, not the mission: the C2 creates one per
- * step under the id `"<mission>:<step>:<n>"` and deletes it once the step's plan
- * is accepted. {@link plannerBelongsToMission} and
- * {@link missionPlannerState} fold a mission's planners into one state.
+ * step and deletes it once the step's plan is accepted. Each carries the
+ * mission it serves in `mission_id` (MAF #185), and
+ * {@link missionPlannerState} folds a mission's planners into one state. The
+ * mission is never read out of `planner_id`: its format is not a contract.
  */
 
 /**
@@ -35,6 +37,12 @@ export enum PlannerStateCode {
 
 /** One planner, as parsed from the message. */
 export interface PlannerEntry {
+	/**
+	 * The mission it serves (lower case), or null when the message carried an
+	 * empty `mission_id`, which MAF never sends: such a planner belongs to no
+	 * mission and the store reports it.
+	 */
+	missionId: string | null;
 	/** The planner's state. */
 	state: PlannerState;
 	/** The version of the plan GetPlan would return now, or null when none. */
@@ -83,8 +91,9 @@ export function parsePlannerState(raw: unknown): PlannerStateMap {
 	const map: PlannerStateMap = {};
 	for (const entry of planners) {
 		if (entry == null || typeof entry !== "object") continue;
-		const { planner_id, state, plan_version } = entry as {
+		const { planner_id, mission_id, state, plan_version } = entry as {
 			planner_id?: unknown;
+			mission_id?: unknown;
 			state?: unknown;
 			plan_version?: unknown;
 		};
@@ -98,45 +107,17 @@ export function parsePlannerState(raw: unknown): PlannerStateMap {
 			Number.isInteger(plan_version[0])
 				? (plan_version[0] as number)
 				: null;
-		map[planner_id] = { state: normalized, planVersion: version };
+		const missionId =
+			typeof mission_id === "string" && mission_id.trim() !== ""
+				? mission_id.trim().toLowerCase()
+				: null;
+		map[planner_id] = {
+			missionId,
+			state: normalized,
+			planVersion: version,
+		};
 	}
 	return map;
-}
-
-/** A mission id: the canonical UUID layout, case-insensitive. */
-const MISSION_UUID =
-	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * The mission a planner plans for, read off its id: the part before the first
- * `:` when that is a UUID (mission ids are UUIDs), else null. Null means the
- * planner can belong to no mission, which is a broken naming convention rather
- * than a quiet planner, and the store says so.
- *
- * Interim: MAF reads the mission off the id because neither CreatePlanner nor
- * PlannerState carries it yet.
- *
- * @param plannerId - The `planner_id`.
- * @returns The mission id, or null when the id names none.
- */
-export function plannerMissionId(plannerId: string): string | null {
-	const head = plannerId.split(":", 1)[0] ?? "";
-	return MISSION_UUID.test(head) ? head.toLowerCase() : null;
-}
-
-/**
- * Does a planner belong to a mission? The C2 names a step's planner
- * `"<mission>:<step>:<n>"`; an id equal to the mission id is also accepted.
- *
- * @param plannerId - The `planner_id`.
- * @param missionId - The mission id.
- * @returns True when the planner plans a step of that mission.
- */
-export function plannerBelongsToMission(
-	plannerId: string,
-	missionId: string,
-): boolean {
-	return plannerId === missionId || plannerId.startsWith(`${missionId}:`);
 }
 
 /**
@@ -154,8 +135,9 @@ export function missionPlannerState(
 ): PlannerState | null {
 	let planning = false;
 	let planned = false;
-	for (const [plannerId, entry] of Object.entries(map)) {
-		if (!plannerBelongsToMission(plannerId, missionId)) continue;
+	const wanted = missionId.toLowerCase();
+	for (const entry of Object.values(map)) {
+		if (entry.missionId !== wanted) continue;
 		if (entry.state === "failed") return "failed";
 		if (entry.state === "planning") planning = true;
 		else planned = true;
@@ -174,6 +156,9 @@ export function missionPlannerState(
 export function plannerStateSignature(map: PlannerStateMap): string {
 	return Object.entries(map)
 		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-		.map(([id, e]) => `${id}:${e.state}:${e.planVersion ?? ""}`)
+		.map(
+			([id, e]) =>
+				`${id}:${e.missionId ?? ""}:${e.state}:${e.planVersion ?? ""}`,
+		)
 		.join("|");
 }

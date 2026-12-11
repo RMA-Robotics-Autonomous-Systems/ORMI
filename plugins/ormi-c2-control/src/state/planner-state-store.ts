@@ -5,7 +5,7 @@
  * `/multi_robot/planner/state`, read per mission.
  *
  * The topic lists every planner the planner node holds, and a planner is one
- * step of a mission (`"<mission>:<step>:<n>"`), so a widget reads its own
+ * step of a mission (carrying its `mission_id`), so a widget reads its own
  * mission's state through {@link usePlannerState}, which folds that mission's
  * planners with {@link missionPlannerState}.
  *
@@ -26,7 +26,6 @@ import {
 	PlannerState,
 	PlannerStateMap,
 	missionPlannerState,
-	plannerMissionId,
 	plannerStateSignature,
 } from "../types/planner-state";
 
@@ -54,23 +53,24 @@ export const PLANNER_STALE_AFTER_MS = 15_000;
 /** Subscribers notified on every change. */
 const listeners = new Set<() => void>();
 
-/** planner_ids already reported as naming no mission, so each warns once. */
-const warnedPlannerIds = new Set<string>();
+/** planner_ids already reported as carrying no mission, so each logs once. */
+const reportedPlannerIds = new Set<string>();
 
 /**
- * Log every planner whose id names no mission. Such a planner is folded into
- * no mission's state, so its mission's planning line stays blank; the console
- * is the only place that says why.
+ * Log every planner that carries no `mission_id`. MAF always sends one, so
+ * this is a broken contract: such a planner is folded into no mission's
+ * state, and the console is the only place that says why its mission's
+ * planning line is blank.
  *
  * @param map - The parsed per-planner map.
  */
-function warnUnattributedPlanners(map: PlannerStateMap): void {
-	for (const plannerId of Object.keys(map)) {
-		if (plannerMissionId(plannerId) != null) continue;
-		if (warnedPlannerIds.has(plannerId)) continue;
-		warnedPlannerIds.add(plannerId);
+function reportPlannersWithoutMission(map: PlannerStateMap): void {
+	for (const [plannerId, entry] of Object.entries(map)) {
+		if (entry.missionId != null) continue;
+		if (reportedPlannerIds.has(plannerId)) continue;
+		reportedPlannerIds.add(plannerId);
 		console.error(
-			`[c2] planner "${plannerId}" names no mission (expected "<mission uuid>:<step>:<n>"); its state is shown on no mission.`,
+			`[c2] planner "${plannerId}" carries no mission_id; its state is shown on no mission.`,
 		);
 	}
 }
@@ -95,7 +95,7 @@ export function publishPlannerState(map: PlannerStateMap): void {
 	const sig = plannerStateSignature(map);
 	updatedAt = Date.now();
 	if (sig === statesSig) return;
-	warnUnattributedPlanners(map);
+	reportPlannersWithoutMission(map);
 	states = map;
 	statesSig = sig;
 	emit();

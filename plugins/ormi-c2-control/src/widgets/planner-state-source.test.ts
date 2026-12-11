@@ -10,6 +10,7 @@ function plannerMsg(
 	return {
 		planners: entries.map((e) => ({
 			plan_version: [],
+			mission_id: "m1",
 			...e,
 		})),
 	};
@@ -39,7 +40,7 @@ describe("latestPlannerState", () => {
 			]),
 		]);
 		expect(latestPlannerState(sources)).toEqual({
-			"m1:s1:1": { state: "failed", planVersion: null },
+			"m1:s1:1": { missionId: "m1", state: "failed", planVersion: null },
 		});
 	});
 
@@ -57,7 +58,7 @@ describe("latestPlannerState", () => {
 			]),
 		]);
 		expect(latestPlannerState(sources)).toEqual({
-			"m1:s1:1": { state: "planned", planVersion: 1 },
+			"m1:s1:1": { missionId: "m1", state: "planned", planVersion: 1 },
 		});
 	});
 
@@ -71,7 +72,7 @@ describe("latestPlannerState", () => {
 			[{ data: "not a PlannerStates" }],
 		);
 		expect(latestPlannerState(sources)).toEqual({
-			"ok:s:1": { state: "planned", planVersion: null },
+			"ok:s:1": { missionId: "m1", state: "planned", planVersion: null },
 		});
 	});
 
