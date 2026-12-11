@@ -8,9 +8,9 @@ paths:
 
 Patterns 3, 4, 5, 8 and 10 of `AGENTS.md`, with examples.
 
-### 3. Context Providers — `createSafeContext<T>(name)`
+### 3. Contexts: `createSafeContext<T>(name)`
 
-Use the `createSafeContext` factory (located at `packages/utils/src/create-safe-context.ts`) for all new contexts. Import it — do not reimplement it.
+Import `createSafeContext` from `@workspace/utils` (`packages/utils/src/create-safe-context.ts`); never reimplement it. It returns `[Provider, useCtx, useCtxOptional]`: the default is `undefined`, `useCtx` throws outside the provider, and `useCtxOptional` returns `undefined` for the rare surface where the provider is deliberately absent (a plugin page that assembles its own shell).
 
 ```typescript
 import { createSafeContext } from "@workspace/utils";
@@ -19,38 +19,13 @@ const [DashboardProvider, useDashboard] =
 	createSafeContext<DashboardState>("Dashboard");
 ```
 
-Factory reference:
+Name contexts in PascalCase. Split state and actions into two contexts only when the provider is complex.
+
+### 4. Plugin exports: `export.ts`
+
+Definitions (datasources, widgets, renderers) live in `export.ts` (`export.tsx` with JSX); the `Plugin` subclass in `index.ts` registers them in its constructor with `this.addFilter()` / `this.addAction()`. A filter receives the list, mutates it and returns it. Reference: `plugins/ormi-rosbridge-suite/src/index.ts`.
 
 ```typescript
-// packages/utils/src/create-safe-context.ts
-function createSafeContext<T>(name: string) {
-	const Context = createContext<T | undefined>(undefined);
-	const useCtx = () => {
-		const ctx = useContext(Context);
-		if (ctx === undefined)
-			throw new Error(`use${name} must be within ${name}Provider`);
-		return ctx;
-	};
-	return [Context.Provider, useCtx] as const;
-}
-```
-
-- Default is always `undefined`.
-- Hook always throws if used outside provider.
-- Context name uses PascalCase: `DashboardContext`, `NavbarContext`.
-- Split state + actions into two contexts only when the provider is complex (e.g., `DashboardProvider`).
-
-### 4. Plugin Exports — Standard file naming
-
-Standardize on `export.ts` for all definition exports.
-
-```typescript
-// export.ts — definitions
-export const datasourceDefinition = { id, name, schema, data, Provider };
-export const widgetDefinitions = [{ id, name, component, ... }];
-export const rendererDefinitions = [{ tester, renderer }];
-
-// index.ts — plugin class
 export default class MyPlugin extends Plugin {
 	constructor() {
 		super();
@@ -68,70 +43,40 @@ export default class MyPlugin extends Plugin {
 }
 ```
 
-- Use `export.ts` (or `export.tsx` if JSX needed) for datasource/widget/renderer definitions.
-- Keep inline only for trivial 1-2 line callbacks.
-- Constructor registers hooks via `this.addFilter()` / `this.addAction()`.
-- Filter functions receive array, mutate it, return it.
+### 5. Datasource providers: lifecycle components
 
-### 5. Plugin Datasource Providers — Lifecycle components
+A datasource provider whose context value would be `null`, `{}` or unused is a plain lifecycle component, not a context provider. Use a context provider only when children consume shared reactive state (connection status, a client instance).
 
-Plugin datasource providers that pass `null`/empty context values should be plain lifecycle components, not context providers.
+### 8. Widget gating: `WIDGET_LIST_WITH_DATASOURCE`
 
-**Use a Context provider when:**
-
-- The provider holds shared reactive state that children consume directly (e.g., connection status, client instance).
-
-**Use a plain component when:**
-
-- Data flows solely through `PluginsManager.addFilter/addAction` hooks.
-- The context value is `null`, `{}`, or unused.
-
-### 8. Widget Gating — the `WIDGET_LIST_WITH_DATASOURCE` hook
-
-Core gates the widget list once: `GlobalDataSourcesProvider` registers a `WIDGETS_LIST` filter at `Number.MAX_SAFE_INTEGER` that returns no widgets while the dashboard has no datasource, and otherwise passes the list through `PluginsHooks.WIDGET_LIST_WITH_DATASOURCE` together with the configured `Datasource[]`. A plugin whose widgets only work with one of its datasource types registers a filter on that hook that removes them when no enabled datasource of that type is present.
+`GlobalDataSourcesProvider` (`packages/ormi-core/src/datasources/components/global-datasource-provider.tsx`) registers a `WIDGETS_LIST` filter at `Number.MAX_SAFE_INTEGER` that returns no widgets while the dashboard has no datasource, and otherwise runs the list through `PluginsHooks.WIDGET_LIST_WITH_DATASOURCE` with the configured `Datasource[]`. A plugin whose widgets need its own datasource type removes them in a filter on that hook when no enabled datasource of that type exists. There is no shared utility: each plugin states its own requirement (reference: `widgetFilters` in `plugins/ormi-rosbridge-suite/src/export.ts`, registered at priority 12 in its `index.ts`).
 
 ```typescript
-// plugins/<plugin>/src/index.ts
-this.addFilter(PluginsHooks.WIDGET_LIST_WITH_DATASOURCE, {
-	id: "my-plugin-widgets-with-datasource",
-	priority: 12,
-	filter: (widgets: WidgetDefinition[], datasources: Datasource[]) => {
-		const present = datasources.some(
-			(d) => d.datasource_id === "my-datasource" && d.settings.enable,
-		);
-		return present
-			? widgets
-			: widgets.filter((w) => !MY_DATASOURCE_WIDGETS.includes(w.id));
-	},
-});
+filter: (widgets: WidgetDefinition[], datasources: Datasource[]) => {
+	const present = datasources.some(
+		(d) => d.datasource_id === "my-datasource" && d.settings.enable,
+	);
+	return present
+		? widgets
+		: widgets.filter((w) => !MY_DATASOURCE_WIDGETS.includes(w.id));
+},
 ```
 
-- There is no shared gating utility: each plugin states its own requirement in its own filter (`plugins/ormi-rosbridge-suite/src/export.ts` `widgetFilters` is the reference).
-- A plugin page that seeds no datasource re-asserts its own panels past the gate (property (5) of the plugin-page rule).
+A plugin page that seeds no datasource re-asserts its own panels past this gate: see the plugin-page rule in `widgets.md`.
 
-### 10. Widget `Component` — Stable module-level reference
+### 10. Widget `Component`: stable module-level reference
 
-A `WidgetDefinition.Component` must be a **stable, module-level function reference**. The dashboard re-invokes every widget definition factory on each render (intentionally not memoized, since factories may call hooks), and the widget host uses `definition.Component` **directly as the React component type**. An inline arrow in the factory's return produces a new component identity on every render, so React remounts the widget — resetting state, re-running effects, and tearing down any connections/timers it holds.
+`WidgetDefinition.Component` must be a module-level function. The dashboard re-invokes every definition factory on each render and uses `definition.Component` directly as the component type, so an inline arrow in the factory's return is a new type each render and remounts the widget (state, effects, connections and timers are lost). Nothing inside a factory's `return { ... }` may create a new function identity per call; remap props inside a hoisted component.
 
 ```typescript
-// ✅ Correct — hoisted component, identity stable across factory calls
 const MyWidget: React.FC<MyWidgetProps> = (props) => {
 	/* ... */
 };
 
 export function MyWidgetDefinition(): WidgetDefinition<MyWidgetProps> {
-	return {
-		id: "my-widget",
-		/* ...schema, uischema, data... */
-		Component: MyWidget,
-	};
+	return { id: "my-widget", /* schema, uischema, data */ Component: MyWidget };
 }
-```
 
-```typescript
-// ❌ Wrong — new function identity every render → remounts the widget
+// Wrong: new identity every render
 Component: (data: MyWidgetProps) => <MyWidget {...data} />;
 ```
-
-- If props need remapping, do it inside the hoisted component or a module-scope wrapper — never an inline arrow in the factory.
-- Rule of thumb: nothing inside a definition factory's `return { … }` may create a new function/component identity per call.

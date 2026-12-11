@@ -36,7 +36,7 @@ If the user pastes an error message, explain the likely cause and propose a fix 
 - Touch only the files the change needs, plus call sites, types and tests of anything whose signature changed. No compatibility shims; a breaking change is updated everywhere in scope and called out.
 - Verify version-sensitive behaviour (Next.js 16, React 19 + Compiler, Prisma 7, NextAuth, MapLibre, FlexLayout) against current docs rather than memory when it is not already used in the repo.
 - Add tests that would catch the regression, written against realistic data. Pure predicates get unit tests; anything a rule says "rots silently" gets one for sure.
-- Update `apps/web/content/docs/` for core changes and `ormi-doc/` for structural ones; add or update a `.claude/rules/` entry when you establish a durable rule.
+- Update `apps/web/content/docs/` for core changes and the Stele `project/ormi/model` notes for structural ones; add or update a `.claude/rules/` entry when you establish a durable rule.
 
 ## Verify
 

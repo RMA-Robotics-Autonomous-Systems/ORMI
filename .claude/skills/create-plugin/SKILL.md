@@ -134,7 +134,7 @@ Use `export.tsx` if the file contains JSX. Add `"use client"` when the definitio
 3. Install workspace deps: `bun install`.
 4. Add `src/ui-copy.test.ts`, copied from `plugins/ormi-std-widgets/src/ui-copy.test.ts` (the shared em-dash scan every plugin runs).
 5. Validate: `bun run typecheck`, `bun run lint`, and `bun run build` (Turbo-cached). Add Bun tests for non-trivial logic and run `bun run test`. Open a workspace in the browser, add the datasource and each widget, and check the config dialog opens without validation errors.
-6. Keep the change minimal and self-contained; do not touch `packages/ormi-core`. Record the new plugin in `ormi-doc/` (knowledge file + LikeC4 model), per the architecture lockstep rule.
+6. Keep the change minimal and self-contained; do not touch `packages/ormi-core`. Record the new plugin in Stele `project/ormi/model/plugins`, per the architecture lockstep rule.
 
 ## Checklist
 
@@ -147,5 +147,5 @@ Use `export.tsx` if the file contains JSX. Add `"use client"` when the definitio
 - [ ] Topic claims registered for widgets a topic click should open; publish slots marked.
 - [ ] `src/ui-copy.test.ts` present; `definition-defaults` test passes.
 - [ ] `typecheck`, `lint`, `test` and `build` pass; the plugin works in a browser.
-- [ ] `ormi-doc/` updated.
+- [ ] Stele `model/plugins` updated.
 - [ ] No core changes, no hardcoded secrets.

@@ -12,7 +12,6 @@ packages/ormi-jsonforms/ JSON Forms integration for config schemas
 packages/ui/         Shared Radix + shadcn/ui primitives, globals.css (the one Tailwind entry)
 packages/utils/      createSafeContext, CLI (plugin-init), basemap styles, map chrome
 plugins/ormi-*       Feature plugins (datasources, widgets, pages)
-ormi-doc/            Internal architecture knowledge base (LikeC4 + markdown), local-only
 apps/web/content/docs/  Product docs (GitHub wiki submodule: commit there too)
 ```
 
@@ -43,7 +42,7 @@ Typecheck, lint and tests are the floor, not the proof. Many rules in `.claude/r
 - **Secrets** come from env / `docker-compose.yml`, never source, logs or commits.
 - **Commit messages** carry no `Co-Authored-By` trailer or any other agent/tool attribution. Keep the message to the change itself.
 - **Work vs knowledge.** Work in progress (plans, next steps, open bugs, status, deferred items) lives in GitHub milestones and issues (`gh`), never in repo files or Stele. Knowledge (decisions with their reasons, documentation) lives in Stele under `project/ormi`, and never carries status or to-dos. A finished issue that produced a durable decision leaves a Stele note; a decision that creates work leaves an issue. Reference the issue in commits/PRs. Code comments never cite plan docs, phase numbers or issue-local labels.
-- **Architecture lockstep.** `ormi-doc/` is source of truth for platform architecture. A structural change (container, component, datasource, plugin, data-flow edge) updates the owning `ormi-doc/knowledge/` file and the LikeC4 model in the same change.
+- **Architecture lockstep.** Stele `project/ormi/model` is the architecture model (containers, plugins, datasources, relationships). A structural change (container, component, datasource, plugin, data-flow edge) updates the matching `model/` notes in the same piece of work.
 - JSDoc on exported/shared modules; typed, stable public APIs. No side effects in render, no heavy logic in components, no overly broad context providers.
 
 ## The 10 implementation patterns
@@ -65,24 +64,24 @@ Examples live in `.claude/rules/server.md` (1, 2, 6, 7, 9) and `.claude/rules/pl
 
 Path-scoped: Claude Code loads a file when it reads or edits a matching path. Other agents and humans: read the file for the area you touch before changing it.
 
-| File                      | Covers                                                                                                                                                                                                                                                                         |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `react.md`                | Single Jotai `appStore`, React Compiler with external stores, compiler coverage gate                                                                                                                                                                                           |
-| `datasources.md`          | Subscribe idempotency, registry-before-READY, worker imports, `ws://` main-thread path, decode budgeting, losslessness, total `AVAILABLE_TOPICS` contributors, settings-content keys, RPC dispose, created topics, dev-only plugins, configuration identity, summary allowlist |
-| `topics.md`               | Publish/secondary slot markers, topic claims, command affordance, auto-bind, buffer depth, settled pickers, inline candidates, derived names, companion slots, slot widening, slotless claims, the one topic list                                                              |
-| `widgets.md`              | Definitions valid on open, config-dialog choices at render, read-only definitions, dialog commit, offline gating, keyboard guard, pointer-hold controls, page-scoped widgets, seeded factories, plugin pages, stale configuration, error fallbacks, structural UI signals      |
-| `ui.md`                   | UI copy (no em dash, no reasons), colour tokens, Tailwind `@source`, third-party CSS, presets, motion, corners and display type, navbar centring                                                                                                                               |
-| `maps.md`                 | Basemap anchors, zoom limits and map chrome, map-server registry and raster overlays                                                                                                                                                                                           |
-| `dashboard.md`            | Panel FLIP motion, in-place FlexLayout model, workspace autosave, named defaults                                                                                                                                                                                               |
-| `build-deploy.md`         | Docker image packaging, multi-arch publishing (arm64 is production)                                                                                                                                                                                                            |
-| `c2.md`                   | Approved plan stands authoring down                                                                                                                                                                                                                                            |
-| `emi.md`                  | Streamed derived columns, shared view-window modes                                                                                                                                                                                                                             |
-| `server.md`, `plugins.md` | The 10 patterns with examples                                                                                                                                                                                                                                                  |
+| File                      | Covers                                                                                                                                                                                                                                                                                                |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `react.md`                | Single Jotai `appStore`, React Compiler with external stores, compiler coverage gate                                                                                                                                                                                                                  |
+| `datasources.md`          | Subscribe idempotency, registry-before-READY, worker imports, `ws://` main-thread path, decode budgeting, losslessness, total `AVAILABLE_TOPICS` contributors, settings-content keys, RPC dispose, created topics, configuration identity, summary allowlist                                          |
+| `topics.md`               | Publish/secondary slot markers, topic claims, command affordance, auto-bind, buffer depth, settled pickers, inline candidates, derived names, companion slots, slot widening, slotless claims, the one topic list                                                                                     |
+| `widgets.md`              | Definitions valid on open, config-dialog choices at render, render-time registry reads, read-only definitions, dialog commit, offline gating, keyboard guard, pointer-hold controls, page-scoped widgets, seeded factories, plugin pages, stale configuration, error fallbacks, structural UI signals |
+| `ui.md`                   | UI copy (no em dash, no reasons), colour tokens, Tailwind `@source`, third-party CSS, presets, motion, corners and display type, navbar centring                                                                                                                                                      |
+| `maps.md`                 | Basemap anchors, zoom limits and map chrome, map-server registry and raster overlays                                                                                                                                                                                                                  |
+| `dashboard.md`            | Panel FLIP motion, in-place FlexLayout model, workspace autosave, named defaults                                                                                                                                                                                                                      |
+| `build-deploy.md`         | Docker image packaging, multi-arch publishing (arm64 is production), dev-only plugins                                                                                                                                                                                                                 |
+| `c2.md`                   | Approved plan stands authoring down                                                                                                                                                                                                                                                                   |
+| `emi.md`                  | Streamed derived columns, shared view-window modes                                                                                                                                                                                                                                                    |
+| `server.md`, `plugins.md` | The 10 patterns with examples                                                                                                                                                                                                                                                                         |
 
 ## Reference docs
 
 - `apps/web/content/docs/`: `Data-Flow.md`, `Plugin-System.md`, `Widgets.md`, `Dashboard-System.md`, `Map-Layers.md`, and the `*-API.md` references.
-- `ormi-doc/` (`cd ormi-doc && bun run dev`): architecture model and knowledge base.
+- Stele `project/ormi`: decisions, documentation and the architecture model (`model/`).
 
 ## Definition of done
 
@@ -90,4 +89,4 @@ Path-scoped: Claude Code loads a file when it reads or edits a matching path. Ot
 - Patterns and the area rules for every touched path followed.
 - Tests that would catch the regression added, or the gap stated with a reason.
 - Verification run as above, results reported faithfully.
-- Docs (`apps/web/content/docs`, `ormi-doc/`) and rules updated where the change affects them.
+- Docs (`apps/web/content/docs`), Stele (decisions, `model/`) and rules updated where the change affects them.

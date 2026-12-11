@@ -18,7 +18,6 @@ webrtc/
 .gitignore
 
 # Local-only tooling and knowledge bases (explicitly not shipped)
-ormi-doc/
 graphify-out/
 .claude/
 
