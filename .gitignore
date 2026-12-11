@@ -100,3 +100,6 @@ EMI_MISSION_PLAN.md
 
 # Playwright end-to-end output (apps/web/e2e)
 apps/web/e2e/.output/
+.playwright-mcp
+reports
+research_notes
