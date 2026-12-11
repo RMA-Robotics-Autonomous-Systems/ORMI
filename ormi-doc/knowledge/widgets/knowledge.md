@@ -811,12 +811,10 @@ item topic slot). A contact is what one sensor reported. Support-emptiness alone
 test — a payload's own first report has no support either, and calling that a
 cue would tell the operator a human had put it there.
 
-**Essence is a safety property, not decoration.** Anything that is not
-`ESSENCE_REAL` gets a second, outer ring in a colour nothing else on the map
-uses, and the readout says it in words and figures — a difference carried only
-by hue is one a colour-blind operator does not see. `ESSENCE_UNKNOWN` is flagged
-too: a publisher that never sets the field sends `0`, and flagging an unset
-essence is the failure direction that cannot get anybody hurt.
+**There is no essence.** MAF removed `Finding.essence` (2026-10-01), so ORMI
+reads none: no "not real" ring, no simulated count, no essence row in a
+contact's details. Reading the absent field had defaulted every MAF finding to
+`ESSENCE_UNKNOWN` and ringed every real detection as not real.
 
 **Findings are append-only, so the store never rewrites one.** A repeat for a
 known uid may only _add_ a `superseded_by` the record does not yet carry;
@@ -885,11 +883,24 @@ and lives in two places at once.
   same store and the same save mechanics the map uses, never a second save
   path. The other is still open: `missionAdvancedSchema`
   (`plugins/ormi-c2-control/src/types/mission-config-schema.ts`) — the deep
-  optional `transit` / `start` / `objective.arrival_time` blocks — is rendered
-  by nothing at all; `mergeStoredMission` preserves those fields across a
-  save, so a config that already carries them keeps them, but no operator can
-  author or correct one. The schema is kept intact so the block can be re-homed
-  on the map.
+  optional `objective.arrival_time` block — is rendered by nothing at all;
+  `mergeStoredMission` preserves it across a save, so a config that already
+  carries it keeps it, but no operator can author or correct one. The schema
+  is kept intact so the block can be re-homed on the map.
+- **The retired mission fields are dropped, not preserved.** The `transit`
+  and `start` blocks (transit and start vehicle constraints such as
+  `max_speed`, acceleration, jerk and slopes; formation; optimisation weights)
+  and the objective's `vehicle_formation` / `vehicle_formation_distance` are
+  gone from the model, the schema and the validator. MAF initializes a mission
+  from `{ mission_id, graph_ref, vehicles }` alone; the fog, planner and edge
+  code read none of these fields (speed is capped by each robot's own
+  `vehicle.max_speed`, behaviour comes from the graph) and the database server
+  only stores them. `cleanMissionConfig` drops them (`RETIRED_MISSION_KEYS` /
+  `RETIRED_OBJECTIVE_KEYS` in `c2-types.ts`), so a mission stored before their
+  removal loads, validates and saves, and its next save (which replaces the
+  stored document) writes it without them. Duplicating a mission drops them
+  too. There is no read-side shim: the loaded draft may still carry them until
+  that save, and nothing reads them.
 - **One author, and the shared draft is the truth.** There used to be a
   `MissionOwnedFields` quartet — `objective.geometries`, `vehicles`, `behavior`,
   `name` — that the MAP claimed and overwrote from its own panel state on every
@@ -960,21 +971,23 @@ and lives in two places at once.
   so a stale `true` from an earlier save cannot survive) and the **derived**
   `behavior`, which is why the behaviour dropdown was removed: the graph already
   says what the mission is, and a dropdown that can disagree with the geometry
-  is a dropdown that will. Three scalars cost under seventy characters of the
-  10 000-character `mission_config` cap and nothing larger may follow them —
-  anything bigger belongs in the sibling graph document, which is what it is
-  for. The same verdict is unmissable in the toolbar, because a mission the C2
-  will refuse must be refusable before it is sent.
-- **The graph is NEVER a field on `MissionDraft`.** `cleanMissionConfig` prunes
-  empty optional blocks but does not strip unknown fields, so everything on the
-  draft rides into `mission_config`, which `InitMission.srv` caps at 10 000
-  characters. The graph is a sibling document in the same `missions` collection
-  under `"<mission_id>:graph"` (the Mongo schema there is `strict: false` and
-  `POST /missions` validates only a non-empty `mission_id` with no `$`/dotted
-  keys), and the mission carries a ~45-character `graph_ref` string pointing at
-  it. `normalizeMissions` filters those documents out of the browser, or every
-  mission with a graph would grow a phantom row an operator could select, submit
-  and delete; deleting a mission deletes its graph document with it, because
+  is a dropdown that will. These scalars live on the stored mission only:
+  initialize on `:5001` carries exactly `{action, mission_id, graph_ref,
+vehicles}` and refuses any other field with 400 `UNKNOWN_FIELD` (MAF #168),
+  so the fog reads behaviour from the graph, and each robot's
+  `vehicle.max_speed` caps its speed. The same verdict is unmissable in the
+  toolbar, because a mission the C2 will refuse must be refusable before it is
+  sent.
+- **The graph is NEVER a field on `MissionDraft`.** The graph is a sibling
+  document in the same `missions` collection under `"<mission_id>:graph"` (the
+  Mongo schema there is `strict: false`, and `POST /missions` accepts only a
+  UUID `mission_id` or `<uuid>:graph` / `<uuid>:assets`), and the mission
+  carries a `graph_ref` string pointing at it. Siblings are read one document
+  at a time through `GET /missions/:mission_id` (`C2Call.MissionsGet`). Only a
+  404 with code `MISSION_NOT_FOUND` means "nothing stored"; any other answer is
+  a failed read, never an empty graph. `GET /missions` returns missions only
+  (MAF #63). `normalizeMissions` still filters sibling ids out of the browser
+  as a guard. Deleting a mission deletes its graph document with it, because
   nothing else ever would.
 - **One "Save mission" saves the mission AND its graph**
   (`state/mission-save.ts`, `saveMissionWithGraph`), from the map, the graph

@@ -19,28 +19,49 @@ import {
 describe("cleanMissionConfig (prune empty optional blocks)", () => {
 	const base = () => buildMissionDraft("M", MissionBehavior.NAVIGATE);
 
-	it("drops a wholly-empty transit block", () => {
-		const draft = { ...base(), transit: {} } as ReturnType<typeof base>;
-		expect("transit" in cleanMissionConfig(draft)).toBe(false);
-	});
-
-	it("drops a transit block whose only content prunes to nothing", () => {
+	it("drops the retired transit and start blocks, even with real data in them", () => {
+		// A mission stored before their removal still carries them; nothing in
+		// the C2 reads them, so the next save writes the mission without them.
 		const draft = {
 			...base(),
-			transit: { optimalization: {}, vehicle_formation_distance: "" },
+			transit: {
+				desired_vehicle_constraints: { max_speed: 3, max_jerk: 1 },
+				vehicle_formation: 2,
+				optimalization: { road_usage: 50 },
+			},
+			start: { geometry: { feature_id: "s" }, vehicle_formation: 1 },
 		} as unknown as ReturnType<typeof base>;
-		expect("transit" in cleanMissionConfig(draft)).toBe(false);
+		const cleaned = cleanMissionConfig(draft);
+		expect("transit" in cleaned).toBe(false);
+		expect("start" in cleaned).toBe(false);
 	});
 
-	it("keeps a transit block that has real data (constraints survive)", () => {
+	it("drops the retired objective formation keys and keeps the rest of the objective", () => {
+		const draft = {
+			...base(),
+			objective: {
+				geometries: [{ feature_id: "f1" }],
+				vehicle_formation: 3,
+				vehicle_formation_distance: 5,
+				maximize_coverage: true,
+			},
+		} as unknown as ReturnType<typeof base>;
+		const cleaned = cleanMissionConfig(draft);
+		expect(cleaned.objective).toEqual({
+			geometries: [{ feature_id: "f1" }],
+			maximize_coverage: true,
+		} as never);
+	});
+
+	it("does not mutate the draft it cleans", () => {
 		const draft = {
 			...base(),
 			transit: { desired_vehicle_constraints: { max_speed: 3 } },
+			objective: { geometries: [], vehicle_formation: 1 },
 		} as unknown as ReturnType<typeof base>;
-		const cleaned = cleanMissionConfig(draft);
-		expect(cleaned.transit).toEqual({
-			desired_vehicle_constraints: { max_speed: 3 },
-		});
+		cleanMissionConfig(draft);
+		expect("transit" in draft).toBe(true);
+		expect("vehicle_formation" in draft.objective).toBe(true);
 	});
 
 	it("drops an all-empty arrival_time but keeps a partial one", () => {
@@ -212,10 +233,10 @@ describe("patchDraft", () => {
 		const draft = buildMissionDraft("A");
 		const next = patchDraft(draft, {
 			name: "B",
-			transit: { foo: 1 } as never,
+			behavior: MissionBehavior.COVERAGE,
 		});
 		expect(next.name).toBe("B");
-		expect(next.transit).toEqual({ foo: 1 } as never);
+		expect(next.behavior).toBe(MissionBehavior.COVERAGE);
 		expect(next.mission_id).toBe(draft.mission_id);
 	});
 });
@@ -243,7 +264,9 @@ describe("shouldLoadActiveMission (editor follows active mission)", () => {
 
 describe("advancedSliceEquals (mount-echo dirty guard)", () => {
 	it("treats equal slices (the JSON-Forms mount echo) as unchanged", () => {
-		const slice = { transit: { desired_vehicle_constraints: { max: 3 } } };
+		const slice = {
+			arrival_time: { earliest: "t0", target: "t1", latest: "t2" },
+		};
 		expect(advancedSliceEquals(slice, { ...slice })).toBe(true);
 	});
 
@@ -254,7 +277,10 @@ describe("advancedSliceEquals (mount-echo dirty guard)", () => {
 
 	it("detects a real change", () => {
 		expect(
-			advancedSliceEquals({ transit: { x: 1 } }, { transit: { x: 2 } }),
+			advancedSliceEquals(
+				{ arrival_time: { earliest: "t0" } },
+				{ arrival_time: { earliest: "t1" } },
+			),
 		).toBe(false);
 	});
 });
@@ -271,7 +297,7 @@ describe("hydrateMissionDraft", () => {
 				maximize_coverage: true,
 			},
 			vehicles: ["v1", "v2"],
-			transit: { desired_vehicle_constraints: { max_speed: 2 } },
+			some_backend_field: { x: 2 },
 		};
 		const draft = hydrateMissionDraft(stored);
 		expect(draft.mission_id).toBe("m-1");
@@ -279,9 +305,9 @@ describe("hydrateMissionDraft", () => {
 		expect(draft.behavior).toBe(MissionBehavior.COVERAGE);
 		expect(draft.objective.geometries).toEqual([{ feature_id: "f1" }]);
 		expect(draft.vehicles).toEqual(["v1", "v2"]);
-		expect(draft.transit).toEqual({
-			desired_vehicle_constraints: { max_speed: 2 },
-		});
+		expect(
+			(draft as unknown as Record<string, unknown>).some_backend_field,
+		).toEqual({ x: 2 });
 		expect(
 			(draft as unknown as Record<string, unknown>)._id,
 		).toBeUndefined();
@@ -346,9 +372,8 @@ describe("drawShapeToMode (shape → terra-draw mode)", () => {
  * draft is the single in-memory truth — the behaviour graph compiles
  * `objective.geometries`, `vehicles` and `behavior` into it, and a save writes
  * that draft. What the freshly-fetched stored config is still for is everything
- * the draft has never seen: the `transit` / `start` / `arrival_time` blocks that
- * have no UI at all, and any field the backend carries that this build does not
- * model.
+ * the draft has never seen: the `arrival_time` block that has no UI at all, and
+ * any field the backend carries that this build does not model.
  */
 describe("mergeStoredMission (draft over stored, for the save)", () => {
 	const fresh = (): MissionConfig => ({
@@ -360,8 +385,6 @@ describe("mergeStoredMission (draft over stored, for the save)", () => {
 			arrival_time: { earliest: "t0", latest: "t1", target: "t2" },
 		},
 		vehicles: ["v-old"],
-		transit: { desired_vehicle_constraints: { max_speed: 3 } },
-		start: { geometry: { feature_id: "s" } },
 	});
 
 	const compiled = (): MissionDraft =>
@@ -381,12 +404,8 @@ describe("mergeStoredMission (draft over stored, for the save)", () => {
 		expect(merged.name).toBe("New name");
 	});
 
-	it("keeps a stored block the draft has never seen (transit / start / arrival_time)", () => {
+	it("keeps a stored block the draft has never seen (arrival_time)", () => {
 		const merged = mergeStoredMission(fresh(), compiled());
-		expect(merged.transit).toEqual({
-			desired_vehicle_constraints: { max_speed: 3 },
-		});
-		expect(merged.start).toEqual({ geometry: { feature_id: "s" } });
 		// Inside `objective` too — the draft's objective replaces only the keys
 		// it actually carries.
 		expect(merged.objective.arrival_time).toEqual({
@@ -409,16 +428,13 @@ describe("mergeStoredMission (draft over stored, for the save)", () => {
 	});
 
 	it("a draft that DOES carry the optional block still wins it", () => {
+		const arrival = { earliest: "a", latest: "b", target: "c" };
 		const draft = {
 			...compiled(),
-			transit: { desired_vehicle_constraints: { max_speed: 9 } },
+			objective: { geometries: [], arrival_time: arrival },
 		} as unknown as MissionDraft;
-		const merged = mergeStoredMission(fresh(), draft) as MissionDraft & {
-			transit?: unknown;
-		};
-		expect(merged.transit).toEqual({
-			desired_vehicle_constraints: { max_speed: 9 },
-		});
+		const merged = mergeStoredMission(fresh(), draft);
+		expect(merged.objective.arrival_time).toEqual(arrival);
 	});
 
 	it("trims the name, and never blanks the stored one with an empty draft name", () => {
@@ -501,10 +517,13 @@ describe("missionDraftSignature (save-in-flight guard)", () => {
 		);
 	});
 
-	it("NOW catches a change to transit — the save writes it, so it can be raced", () => {
+	it("catches a change to a field no panel renders: the save writes it, so it can be raced", () => {
 		const edited = {
 			...base(),
-			transit: { desired_vehicle_constraints: { max_speed: 2 } },
+			objective: {
+				...base().objective,
+				arrival_time: { earliest: "a", latest: "b", target: "c" },
+			},
 		} as unknown as MissionDraft;
 		expect(missionDraftSignature(base())).not.toBe(
 			missionDraftSignature(edited),
@@ -525,7 +544,10 @@ describe("missionDraftSignature (save-in-flight guard)", () => {
 	});
 
 	it("ignores an empty optional block that cleaning prunes before the wire", () => {
-		const withEmpty = { ...base(), transit: {} } as unknown as MissionDraft;
+		const withEmpty = {
+			...base(),
+			objective: { ...base().objective, arrival_time: {} },
+		} as unknown as MissionDraft;
 		expect(missionDraftSignature(withEmpty)).toBe(
 			missionDraftSignature(base()),
 		);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { describeFeedbackIssue } from "./issue-labels";
-import { feedbackSignature, parseMissionFeedback } from "./mission-feedback";
+import { feedbackSignature, parseFeedbackDocument } from "./mission-feedback";
 
 /**
  * The optional `issue_code` / `issue_message` / `issue_conflicts` keys that
@@ -10,9 +10,9 @@ import { feedbackSignature, parseMissionFeedback } from "./mission-feedback";
 
 const BASE = { mission_id: "m-1", status: 3, tasks: [] };
 
-describe("parseMissionFeedback — issue detail keys", () => {
+describe("parseFeedbackDocument — issue detail keys", () => {
 	it("parses VEHICLE_BUSY with its conflicts", () => {
-		const fb = parseMissionFeedback(
+		const fb = parseFeedbackDocument(
 			JSON.stringify({
 				...BASE,
 				issue: 13,
@@ -36,7 +36,7 @@ describe("parseMissionFeedback — issue detail keys", () => {
 	});
 
 	it("parses EDGE_SILENT / TASK_DISPLACED without conflicts", () => {
-		const fb = parseMissionFeedback({
+		const fb = parseFeedbackDocument({
 			...BASE,
 			issue: 22,
 			issue_code: "TASK_DISPLACED",
@@ -52,7 +52,7 @@ describe("parseMissionFeedback — issue detail keys", () => {
 		[24, "EDGE_LOST", "no edge feedback for 300 s"],
 		[22, "EDGE_TASK_LOST", "task recovery failed after 3 attempts"],
 	] as const)("parses %i / %s", (issue, code, message) => {
-		const fb = parseMissionFeedback(
+		const fb = parseFeedbackDocument(
 			JSON.stringify({
 				...BASE,
 				issue,
@@ -67,7 +67,7 @@ describe("parseMissionFeedback — issue detail keys", () => {
 	});
 
 	it("an old document without the keys parses exactly as before", () => {
-		const fb = parseMissionFeedback(
+		const fb = parseFeedbackDocument(
 			JSON.stringify({ ...BASE, issue: 15 }),
 		)!;
 		expect(fb).toEqual({
@@ -85,7 +85,7 @@ describe("parseMissionFeedback — issue detail keys", () => {
 	});
 
 	it("drops wrongly-typed values", () => {
-		const fb = parseMissionFeedback(
+		const fb = parseFeedbackDocument(
 			JSON.stringify({
 				...BASE,
 				issue_code: 7,
@@ -99,8 +99,8 @@ describe("parseMissionFeedback — issue detail keys", () => {
 	});
 
 	it("the store signature changes when only the issue detail changes", () => {
-		const a = parseMissionFeedback({ ...BASE, issue: 15 } as never)!;
-		const b = parseMissionFeedback({
+		const a = parseFeedbackDocument({ ...BASE, issue: 15 } as never)!;
+		const b = parseFeedbackDocument({
 			...BASE,
 			issue: 15,
 			issue_code: "EDGE_SILENT",

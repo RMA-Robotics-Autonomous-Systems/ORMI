@@ -45,18 +45,9 @@ import { withMissionContacts } from "./mission-contacts";
  * is lifted into the same record (`cueFeatureToFinding`) and drawn here, which
  * is why `FeatureLayers` deliberately skips `feature_type === "cue"`.
  *
- * ## The two states the styling must never lose
+ * ## Supersession
  *
- * **Essence.** Anything that is not `ESSENCE_REAL` gets a second, outer ring in
- * a colour nothing else on this map uses. Two concentric rings read as
- * different from one at a glance and without relying on hue, and the legend
- * says the same thing in words and in figures — a mark that is only *coloured*
- * differently is a mark a colour-blind operator does not see is different.
- * `ESSENCE_UNKNOWN` is flagged too: a publisher that never sets the field sends
- * `0`, and flagging an unset essence is the failure direction that cannot get
- * anybody hurt.
- *
- * **Supersession.** A superseded finding is drawn faded and underneath the live
+ * A superseded finding is drawn faded and underneath the live
  * ones, never removed — an operator may already have acted on it, and "this was
  * withdrawn" and "this never existed" are different answers.
  *
@@ -172,17 +163,6 @@ const weightStroke = (): DataDrivenPropertyValueSpecification<number> => [
 	2.5,
 ];
 
-/** The ring drawn around anything whose essence is not `ESSENCE_REAL`. */
-const essenceRingRadius = (): DataDrivenPropertyValueSpecification<number> => [
-	"match",
-	["get", "weight"],
-	0,
-	9,
-	1,
-	11.5,
-	14,
-];
-
 /**
  * The findings map layer.
  *
@@ -211,7 +191,7 @@ export function FindingsLayer(props: {
 			return cue ? [cue] : [];
 		});
 		// A robot finding wins a uid collision: the fleet's copy carries the
-		// support and the essence, and the authored cue carries neither.
+		// support, and the authored cue does not.
 		const seen = new Set(reported.map((finding) => finding.uid));
 		return [...reported, ...authored.filter((cue) => !seen.has(cue.uid))];
 	}, [reported, cueFeatures]);
@@ -220,25 +200,6 @@ export function FindingsLayer(props: {
 
 	return (
 		<Source id="c2-findings" type="geojson" data={fc}>
-			{/* Not-confirmed-real: a second ring, in a colour nothing else on
-			    this map uses. A shape difference, not only a hue one. */}
-			<Layer
-				id="c2-findings-essence-ring"
-				type="circle"
-				filter={["==", ["get", "notReal"], true]}
-				paint={{
-					"circle-radius": essenceRingRadius(),
-					"circle-opacity": 0,
-					"circle-stroke-color": "#22d3ee",
-					"circle-stroke-width": 2,
-					"circle-stroke-opacity": [
-						"case",
-						["==", ["get", "superseded"], true],
-						0.35,
-						0.95,
-					],
-				}}
-			/>
 			<Layer
 				id="c2-findings-core"
 				type="circle"
@@ -335,19 +296,6 @@ export function FindingsReadout(props: {
 			<span className="text-[11px] text-muted-foreground">
 				{tally.cues + authoredCues} cue · {tally.contacts} contact
 			</span>
-			{/* The SAME word the contact's own badge uses (`essenceLabel`, via
-			    `ContactDetails`). It read "4 not real" here and "SIMULATED"
-			    forty pixels away, which is one state described twice — and the
-			    operator has to work out that they are the same state. */}
-			{tally.notReal > 0 && (
-				<Badge
-					variant="outline"
-					className="border-info text-info"
-					title="Simulated, exercise, test or unstated"
-				>
-					{tally.notReal} simulated
-				</Badge>
-			)}
 			{tally.superseded > 0 && (
 				<span className="text-[11px] text-muted-foreground">
 					{tally.superseded} superseded

@@ -6,7 +6,7 @@ import {
 	getMissionFeedbackOrigin,
 	publishMissionFeedback,
 } from "../state/mission-feedback-store";
-import { parseMissionFeedback } from "../types/mission-feedback";
+import { parseFeedbackDocument } from "../types/mission-feedback";
 import {
 	__resetFeedbackHistoryFetchState,
 	claimListFetch,
@@ -38,7 +38,7 @@ function doc(missionId: string, status: number, extra: object = {}) {
 }
 
 describe("parseFeedbackHistory", () => {
-	it("parses the documented array of stored documents (v1 and v2)", () => {
+	it("parses the documented array of stored documents", () => {
 		const out = parseFeedbackHistory([
 			doc("m-1", 10, { schema: 2, ended_at: "2026-09-18T10:30:00.123Z" }),
 			doc("m-2", 8),
@@ -55,9 +55,9 @@ describe("parseFeedbackHistory", () => {
 		expect(parseFeedbackHistory(doc("m-1", 10))).toHaveLength(1);
 	});
 
-	it("accepts a topic-style or string-encoded document, drops junk", () => {
+	it("accepts a string-encoded document, drops junk", () => {
 		const out = parseFeedbackHistory([
-			{ mission_feedback: JSON.stringify(doc("a", 10)) },
+			doc("a", 10),
 			JSON.stringify(doc("b", 10)),
 			null,
 			42,
@@ -80,7 +80,7 @@ describe("seedFeedbackHistory", () => {
 	});
 
 	it("never overrides a live mission (live wins)", () => {
-		const live = parseMissionFeedback(JSON.stringify(doc("m-live", 5)))!;
+		const live = parseFeedbackDocument(JSON.stringify(doc("m-live", 5)))!;
 		publishMissionFeedback(live);
 		expect(seedFeedbackHistory([doc("m-live", 10), doc("m-old", 10)])).toBe(
 			1,

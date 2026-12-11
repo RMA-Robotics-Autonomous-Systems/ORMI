@@ -18,7 +18,8 @@ export {
 	C2_CALL_SPECS,
 } from "./datasource/remote-calls";
 export { executeC2Call } from "./datasource/rest";
-export { parseMissionFeedback } from "./types/mission-feedback";
+export { parseFeedbackDocument } from "./types/mission-feedback";
+export { parseMissionFeedbackMessage } from "./types/mission-feedback-message";
 export type {
 	MissionFeedback,
 	FeedbackTask,
@@ -124,7 +125,6 @@ export {
 	parseFinding,
 	tallyFindings,
 	ConfidenceStatistic,
-	FindingEssence,
 	FINDING_RAW_TYPE,
 } from "./widgets/findings";
 export type { Finding, FindingKind } from "./widgets/findings";

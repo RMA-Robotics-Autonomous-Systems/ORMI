@@ -36,7 +36,7 @@ import { useEffect, useMemo } from "react";
 import { C2Call } from "../datasource/remote-calls";
 import {
 	MissionFeedback,
-	parseMissionFeedback,
+	parseFeedbackDocument,
 } from "../types/mission-feedback";
 import {
 	getMissionFeedback,
@@ -48,10 +48,9 @@ import {
  *
  * Accepts the documented bare array, a single document (the `/:id` route), and —
  * defensively — a `{ feedback | missions | items: [...] }` wrapper. Each element
- * is the MissionFeedback JSON document itself (v1 or v2, plus a Mongo `_id`,
- * which the parser ignores); a document stored as a JSON string, or wrapped in
- * `{ mission_feedback: "<json>" }` like the topic, is accepted too. Unparseable
- * entries are dropped.
+ * is the stored `RuntimeDB.MissionFeedback` document (plus a Mongo `_id`, which
+ * the parser ignores), or that document as JSON text. Unparseable entries are
+ * dropped.
  *
  * @param data - The remote-call response data.
  * @returns The parsed snapshots, in response order.
@@ -68,14 +67,8 @@ export function parseFeedbackHistory(data: unknown): MissionFeedback[] {
 	const out: MissionFeedback[] = [];
 	for (const entry of list) {
 		if (entry == null) continue;
-		const inner =
-			typeof entry === "object" &&
-			typeof (entry as { mission_feedback?: unknown })
-				.mission_feedback === "string"
-				? (entry as { mission_feedback: string }).mission_feedback
-				: entry;
-		const fb = parseMissionFeedback(
-			inner as Parameters<typeof parseMissionFeedback>[0],
+		const fb = parseFeedbackDocument(
+			entry as Parameters<typeof parseFeedbackDocument>[0],
 		);
 		if (fb) out.push(fb);
 	}

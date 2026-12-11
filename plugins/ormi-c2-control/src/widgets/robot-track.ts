@@ -5,12 +5,9 @@ import { haversineMeters } from "./plan-metrics";
  *
  *  - **What the robot is planning** — the Nav2 global plan, published by the
  *    bridge on `{ns}/edge/multi_robot/autonomy_trajectory`
- *    (`autonomy_msgs/msg/AutonomyTrajectory`, whose `trajectory` is a JSON
- *    string). Only the v2 payload is geographic:
- *    `{version: 2, crs: "EPSG:4326", order: "lonlat", points: [[lon, lat], …]}`.
- *    The older `{frame_id: "map", points: …}` carries METRES under a frame label
- *    that means degrees elsewhere, so it is ignored rather than
- *    guessed at.
+ *    (`autonomy_msgs/msg/AutonomyTrajectory`): `points[]` of
+ *    `geographic_msgs/GeoPoint`, WGS 84 degrees in driving order. Altitude is
+ *    not planned (NaN, which rosbridge serialises as null) and is ignored.
  *  - **Where it has been** — a client-side breadcrumb from live localization,
  *    decimated to ~0.5 m and capped, for the current session only (no backfill).
  *
@@ -18,7 +15,7 @@ import { haversineMeters } from "./plan-metrics";
  */
 
 // ---------------------------------------------------------------------------
-// autonomy_trajectory v2
+// autonomy_trajectory
 // ---------------------------------------------------------------------------
 
 /** Is `[lng, lat]` a plausible geographic position? */
@@ -32,59 +29,34 @@ function isLngLat(lng: number, lat: number): boolean {
 }
 
 /**
- * Parse an `autonomy_trajectory` message into a `[lng, lat]` polyline.
+ * Parse an `autonomy_msgs/msg/AutonomyTrajectory` message into a `[lng, lat]`
+ * polyline.
  *
- * Accepts the whole ROS message (`{ trajectory: "<json>" }`), the inner JSON
- * string, or the already-parsed object. Returns null for anything that is not a
- * v2 geographic payload: the legacy metric format, another CRS, malformed JSON,
- * or fewer than two valid points. `order: "latlon"` is swapped (cheap insurance
- * against a producer that mislabels nothing but the order); a point that is not
- * a finite, in-range pair is dropped.
+ * Reads `points[]` (`geographic_msgs/GeoPoint`). A point whose `longitude` /
+ * `latitude` is not a finite, in-range number is dropped; `altitude` is never
+ * read. Returns null for anything without at least two valid points.
  *
- * @param raw - The message, JSON string, or parsed object.
+ * @param raw - The ROS message.
  * @returns The polyline, or null.
  */
 export function parseAutonomyTrajectory(
 	raw: unknown,
 ): [number, number][] | null {
-	let payload: unknown = raw;
-	if (
-		payload != null &&
-		typeof payload === "object" &&
-		"trajectory" in payload
-	) {
-		payload = (payload as { trajectory: unknown }).trajectory;
-	}
-	if (typeof payload === "string") {
-		try {
-			payload = JSON.parse(payload);
-		} catch {
-			return null;
-		}
-	}
-	if (payload == null || typeof payload !== "object") return null;
-	const obj = payload as {
-		version?: unknown;
-		crs?: unknown;
-		order?: unknown;
-		points?: unknown;
-	};
-	if (obj.version !== 2) return null;
-	if (obj.crs != null && obj.crs !== "EPSG:4326") return null;
-	const swap = obj.order === "latlon";
-	if (obj.order != null && obj.order !== "lonlat" && !swap) return null;
-	if (!Array.isArray(obj.points)) return null;
+	if (raw == null || typeof raw !== "object") return null;
+	const points = (raw as { points?: unknown }).points;
+	if (!Array.isArray(points)) return null;
 
 	const out: [number, number][] = [];
-	for (const p of obj.points) {
-		if (!Array.isArray(p) || p.length < 2) continue;
-		const a = p[0];
-		const b = p[1];
-		if (typeof a !== "number" || typeof b !== "number") continue;
-		const lng = swap ? b : a;
-		const lat = swap ? a : b;
-		if (!isLngLat(lng, lat)) continue;
-		out.push([lng, lat]);
+	for (const p of points) {
+		if (p == null || typeof p !== "object") continue;
+		const { longitude, latitude } = p as {
+			longitude?: unknown;
+			latitude?: unknown;
+		};
+		if (typeof longitude !== "number" || typeof latitude !== "number")
+			continue;
+		if (!isLngLat(longitude, latitude)) continue;
+		out.push([longitude, latitude]);
 	}
 	return out.length >= 2 ? out : null;
 }

@@ -1,8 +1,5 @@
 import {
 	ConfidenceStatistic,
-	FindingEssence,
-	essenceLabel,
-	isSimulatedEssence,
 	type Finding,
 	type FindingMeasurement,
 } from "./findings";
@@ -58,7 +55,6 @@ export interface MissionContact {
 	/** 0..1 — how much the producer is trusted. */
 	sourceReliability: number;
 	degradedFix: boolean;
-	essence: FindingEssence;
 	measurements: FindingMeasurement[];
 	/** The finding's own stamp, epoch ms (0 = unset). */
 	reportedAtMs: number;
@@ -152,7 +148,6 @@ export function parseMissionContact(
 		confidenceStatistic: num(d.confidence_statistic) as ConfidenceStatistic,
 		sourceReliability: num(d.source_reliability),
 		degradedFix: d.degraded_fix === true,
-		essence: num(d.essence) as FindingEssence,
 		measurements: Array.isArray(d.measurements)
 			? d.measurements.flatMap((m) => {
 					const parsed = parseMeasurement(m);
@@ -208,7 +203,6 @@ export function contactToFinding(contact: MissionContact): Finding {
 		uid: contact.uid,
 		mission_id: contact.missionId,
 		stampMs: contact.reportedAtMs,
-		essence: contact.essence,
 		lngLat: contact.lngLat,
 		altitude: contact.altitude,
 		supportUids: [],
@@ -244,7 +238,7 @@ export function contactName(contact: MissionContact): string {
 export interface ContactFact {
 	label: string;
 	value: string;
-	/** Worth drawing the eye to (not a real finding, a degraded fix). */
+	/** Worth drawing the eye to (a degraded fix). */
 	warn?: boolean;
 }
 
@@ -303,11 +297,6 @@ export function contactFacts(
 	names: ContactNames,
 ): ContactFact[] {
 	const facts: ContactFact[] = [
-		{
-			label: "Essence",
-			value: essenceLabel(contact.essence),
-			warn: isSimulatedEssence(contact.essence),
-		},
 		{
 			label: "Found by",
 			value: `${names.agent(contact.agentId) || "unknown agent"} · ${contact.modality || "sensor"}`,

@@ -424,132 +424,42 @@ describe("validateMissionConfig — objective + geometries", () => {
 	});
 });
 
-describe("validateMissionConfig — transit", () => {
-	it("errors when transit present but desired_vehicle_constraints missing (the crash case)", () => {
-		const config = { ...minimalValid(), transit: {} };
-		expect(
-			errorsAt(
-				validateMissionConfig(config),
-				"transit.desired_vehicle_constraints",
-			),
-		).toHaveLength(1);
+describe("validateMissionConfig — retired fields", () => {
+	// `transit`, `start` and the objective's formation keys are read by nothing
+	// in the C2 any more. A mission stored before their removal still carries
+	// them, so no value there may block Save or Submit.
+	it("does not gate on an empty or partial transit block", () => {
+		for (const transit of [
+			{},
+			{ desired_vehicle_constraints: { max_speed: 0 } },
+			{ desired_vehicle_constraints: { max_speed: "fast" } },
+			{ optimalization: { road_usage: 150 } },
+			{ geofence: {} },
+		]) {
+			const config = { ...minimalValid(), transit };
+			expect(errorCount(validateMissionConfig(config))).toBe(0);
+			expect(isMissionConfigSubmittable(config)).toBe(true);
+		}
 	});
 
-	it("accepts transit with valid constraints", () => {
+	it("does not gate on a start block, whatever it holds", () => {
 		const config = {
 			...minimalValid(),
-			transit: { desired_vehicle_constraints: { max_speed: 5 } },
+			start: { vehicle_formation: 9, start_time: { earliest: "x" } },
 		};
-		expect(errorCount(validateMissionConfig(config))).toBe(0);
+		expect(validateMissionConfig(config)).toEqual([]);
 	});
 
-	it("errors on max_speed = 0", () => {
+	it("does not gate on the objective's formation keys", () => {
 		const config = {
 			...minimalValid(),
-			transit: { desired_vehicle_constraints: { max_speed: 0 } },
-		};
-		expect(
-			errorsAt(
-				validateMissionConfig(config),
-				"transit.desired_vehicle_constraints.max_speed",
-			),
-		).toHaveLength(1);
-	});
-
-	it("errors on negative max_speed", () => {
-		const config = {
-			...minimalValid(),
-			transit: { desired_vehicle_constraints: { max_speed: -3 } },
-		};
-		expect(
-			errorsAt(
-				validateMissionConfig(config),
-				"transit.desired_vehicle_constraints.max_speed",
-			),
-		).toHaveLength(1);
-	});
-
-	it("errors on a non-number max_speed ('fast')", () => {
-		const config = {
-			...minimalValid(),
-			transit: { desired_vehicle_constraints: { max_speed: "fast" } },
-		};
-		expect(
-			errorsAt(
-				validateMissionConfig(config),
-				"transit.desired_vehicle_constraints.max_speed",
-			),
-		).not.toHaveLength(0);
-	});
-
-	it("warns when max_speed is absent in a present constraints block", () => {
-		const config = {
-			...minimalValid(),
-			transit: { desired_vehicle_constraints: { max_acceleration: 1 } },
-		};
-		const issues = validateMissionConfig(config);
-		expect(
-			warningsAt(issues, "transit.desired_vehicle_constraints.max_speed"),
-		).toHaveLength(1);
-		expect(errorCount(issues)).toBe(0);
-	});
-
-	it("errors on negative acceleration", () => {
-		const config = {
-			...minimalValid(),
-			transit: {
-				desired_vehicle_constraints: {
-					max_speed: 5,
-					max_acceleration: -1,
-				},
+			objective: {
+				...minimalValid().objective,
+				vehicle_formation: 7,
+				vehicle_formation_distance: "far",
 			},
 		};
-		expect(
-			errorsAt(
-				validateMissionConfig(config),
-				"transit.desired_vehicle_constraints.max_acceleration",
-			),
-		).toHaveLength(1);
-	});
-
-	it("errors on road_usage = 150", () => {
-		const config = {
-			...minimalValid(),
-			transit: {
-				desired_vehicle_constraints: { max_speed: 5 },
-				optimalization: { road_usage: 150 },
-			},
-		};
-		expect(
-			errorsAt(
-				validateMissionConfig(config),
-				"transit.optimalization.road_usage",
-			),
-		).toHaveLength(1);
-	});
-
-	it("accepts road_usage = 50", () => {
-		const config = {
-			...minimalValid(),
-			transit: {
-				desired_vehicle_constraints: { max_speed: 5 },
-				optimalization: { road_usage: 50 },
-			},
-		};
-		expect(errorCount(validateMissionConfig(config))).toBe(0);
-	});
-
-	it("validates the geofence geometry inside transit", () => {
-		const config = {
-			...minimalValid(),
-			transit: {
-				desired_vehicle_constraints: { max_speed: 5 },
-				geofence: {},
-			},
-		};
-		expect(
-			errorsAt(validateMissionConfig(config), "transit.geofence"),
-		).not.toHaveLength(0);
+		expect(validateMissionConfig(config)).toEqual([]);
 	});
 });
 
@@ -606,33 +516,6 @@ describe("validateMissionConfig — MissionTime", () => {
 			},
 		};
 		expect(errorCount(validateMissionConfig(config))).toBe(0);
-	});
-});
-
-describe("validateMissionConfig — start", () => {
-	it("errors when start is present but geometry missing", () => {
-		const config = { ...minimalValid(), start: {} };
-		expect(
-			errorsAt(validateMissionConfig(config), "start.geometry"),
-		).toHaveLength(1);
-	});
-
-	it("accepts a valid start block", () => {
-		const config = {
-			...minimalValid(),
-			start: { geometry: { feature_id: "start-zone" } },
-		};
-		expect(errorCount(validateMissionConfig(config))).toBe(0);
-	});
-
-	it("errors on an out-of-range vehicle_formation", () => {
-		const config = {
-			...minimalValid(),
-			start: { geometry: { feature_id: "z" }, vehicle_formation: 9 },
-		};
-		expect(
-			errorsAt(validateMissionConfig(config), "start.vehicle_formation"),
-		).toHaveLength(1);
 	});
 });
 

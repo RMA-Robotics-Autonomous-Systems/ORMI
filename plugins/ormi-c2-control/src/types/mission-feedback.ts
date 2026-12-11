@@ -3,25 +3,32 @@ import {
 	MissionStatusRequest,
 	MissionBehavior,
 } from "./c2-types";
+import { uuidToString } from "./uuid";
 
 /**
- * `mission_feedback` parser.
+ * A mission's feedback, as ORMI keeps it.
  *
- * `c2_msgs/MissionFeedback.mission_feedback` is a JSON **string**. Parse it once
- * into a typed shape. Two C2 quirks handled here:
- *  - waypoint `coordinates` are `[latitude, longitude]` — the reverse of
- *    GeoJSON/MapLibre `[longitude, latitude]`; `lngLat` exposes the swapped form.
- *  - `issue` is omitted (not `null`) when absent.
+ * It reaches ORMI two ways, and each has its own contract:
  *
- * ## Schema v2
+ *  - the `/multi_robot/mission_feedback` topic, a typed `c2_msgs/MissionFeedback`
+ *    (`parseMissionFeedbackMessage`, `mission-feedback-message.ts`);
+ *  - the C2 REST server's stored snapshot, the document of
+ *    `RuntimeDB.MissionFeedback`, which the coordination writes from that same
+ *    message (`mission_feedback_wire.hpp` `toDocument`) and which keeps the
+ *    JSON shape: ISO-8601 UTC times, `[lat, lon]` pairs, a flat
+ *    `issue_code` / `issue_message` / `issue_conflicts`, and a `program` keyed
+ *    by agent ({@link parseFeedbackDocument}).
  *
- * Coordination adds progress and timing to the same JSON. **Every v2 key is
- * optional**, so the parser reads each one defensively and a v1 payload (no
- * `schema` key) parses exactly as before, with every v2 field left undefined.
- * Times are ISO-8601 UTC strings (like `est`/`eta`); coordinates are `[lat, lon]`
- * like the waypoint `coordinates`, and `position` gets the same `lngLat` swap.
- * A field of the wrong type is dropped rather than coerced: a wrong value on the
- * screen is worse than a dash.
+ * Both map into the one model below, so no consumer knows which it came from.
+ *
+ * Conventions of the model:
+ *  - A value the producer did not send stays `undefined` (or `null` where the
+ *    field says so), never a zero, so the UI shows "n/a" and not 0.
+ *  - Times are ISO-8601 UTC strings (`2026-09-18T09:20:00Z`).
+ *  - Positions keep the C2's `[latitude, longitude]` order next to a
+ *    GeoJSON/MapLibre `[longitude, latitude]` copy (`lngLat`, `positionLngLat`).
+ *  - `mission_id` is the canonical lowercase hyphenated UUID string
+ *    (`uuidToString`), whatever the wire spelt.
  */
 
 /** A `status_history` entry: the mission entered `status` at `at`. */
@@ -32,7 +39,7 @@ export interface StatusHistoryEntry {
 }
 
 /**
- * `task_msgs` `TaskState` (`task_msgs/json/Enums.hpp`), carried as the v2
+ * `task_msgs` `TaskState` (`task_msgs/json/Enums.hpp`), carried as the
  * per-task `state`.
  */
 export enum TaskState {
@@ -49,27 +56,36 @@ export interface FeedbackWaypoint {
 	coordinates: [number, number];
 	/** GeoJSON/MapLibre order: [longitude, latitude]. */
 	lngLat: [number, number];
+	/** Planned speed, m/s; undefined when unknown. */
 	average_speed?: number;
+	/** ISO-8601; null when there is no real estimate. */
 	eta?: string | null;
+	/** null when the waypoint has no orientation. */
 	orientation?: number | null;
-	// --- v2 (all optional) ---
 	/** The waypoint's own unique primitive id. */
 	waypoint_id?: string;
 	/** The objective (leg) this waypoint belongs to. */
 	objective_id?: string;
 	/** True for a stop point; absent means the producer did not say. */
 	stop?: boolean;
-	/** When the robot reached this waypoint (ISO-8601), null/absent = not yet. */
+	/** When the robot reached this waypoint (ISO-8601); absent = not yet. */
 	reached_at?: string | null;
 }
 
 export interface FeedbackTask {
 	vehicle_id: string;
+	/** Estimated start (ISO-8601); null when unknown. */
 	est?: string | null;
+	/**
+	 * False when the task has no route at all: `waypoints` is then empty, and
+	 * that emptiness says nothing. True with an empty `waypoints` is a route of
+	 * no waypoint.
+	 */
+	has_waypoints: boolean;
+	/** In driving order. */
 	waypoints: FeedbackWaypoint[];
-	// --- v2 (all optional) ---
 	task_id?: string;
-	/** {@link TaskState} (0-5). */
+	/** {@link TaskState} (0-5); absent until the robot reports. */
 	state?: number;
 	/** Index (0-based) of the waypoint the robot is driving to. */
 	current_waypoint_index?: number;
@@ -97,25 +113,26 @@ export interface FeedbackIssueConflict {
 }
 
 export interface MissionFeedback {
+	/** Canonical lowercase hyphenated UUID (or the id as sent, when not one). */
 	mission_id: string;
 	behavior?: MissionBehavior;
 	status: MissionStatus;
 	requested_status?: MissionStatusRequest;
+	/** When this feedback was made (ISO-8601). */
 	date?: string;
-	/** null when absent (the C2 omits the field). */
+	/** `MissionIssue`; 0 = no issue; null when the producer did not say. */
 	issue: number | null;
 	tasks: FeedbackTask[];
-	// --- v2 (all optional) ---
-	/** `2` for a v2 producer; undefined for v1. */
-	schema?: number;
 	plan_version?: number;
 	planner_run_id?: string;
-	/** Status changes, oldest first. Empty/undefined for v1. */
+	/**
+	 * Status changes, oldest first. Undefined when the producer keeps no
+	 * history; an empty array is a kept history with nothing in it.
+	 */
 	status_history?: StatusHistoryEntry[];
 	started_at?: string | null;
 	ended_at?: string | null;
-	// --- issue detail (all optional; present only while that issue is the
-	// mission's CURRENT issue, next to the numeric `issue`) ---
+	// --- issue detail: present only next to the `issue` it explains ---
 	/**
 	 * Stable machine-readable reason. Known codes: `"VEHICLE_BUSY"` (issue 13),
 	 * `"EDGE_SILENT"`, `"EDGE_RESTARTED"`, `"TASK_RECOVERED"` (issue 15, warn;
@@ -129,13 +146,14 @@ export interface MissionFeedback {
 	/** `VEHICLE_BUSY` only: which vehicles are held by which missions. */
 	issue_conflicts?: FeedbackIssueConflict[];
 	/**
-	 * Where each agent is in its behaviour-graph chain, keyed by agent id (the
-	 * fog's program executor). Absent from producers without one.
+	 * Where every chain of the mission's behaviour graph is, one entry per
+	 * chain, in chain order. Undefined until the graph has compiled; an empty
+	 * array is a compiled program with no agent.
 	 */
-	program?: Record<string, ProgramProgress>;
+	program?: ProgramChain[];
 }
 
-/** A chain step's state in the fog's program executor. */
+/** A chain's state in the fog's program executor. */
 export type ProgramStepState =
 	| "WAITING"
 	| "GATED"
@@ -146,7 +164,19 @@ export type ProgramStepState =
 	| "DONE"
 	| "FAILED";
 
-/** One condition of the gate an agent waits at. */
+/** Every {@link ProgramStepState}, in `MissionChainProgress` constant order (1..8). */
+export const PROGRAM_STATES: readonly ProgramStepState[] = [
+	"WAITING",
+	"GATED",
+	"PLANNING",
+	"READY",
+	"RUNNING",
+	"LISTENING",
+	"DONE",
+	"FAILED",
+];
+
+/** One condition of the gate a chain waits at. */
 export interface ProgramGateCondition {
 	/** The graph node behind it: a condition node, or the step whose `done`. */
 	node_id: string;
@@ -160,30 +190,47 @@ export interface ProgramGateCondition {
 	value?: number;
 }
 
-/** One agent's position in its chain. */
-export interface ProgramProgress {
+/** One step of a chain. */
+export interface ProgramChainStep {
+	/** The step's node: an action, or an On contact node. */
+	step_id: string;
+	kind: "STEP" | "ON_CONTACT";
+	/** The Hold until in front of it; "" when none. */
+	wait_node: string;
+	/** Whether that Hold until needs all of its inputs, or any one. */
+	mode: "all" | "any";
+	/** What is wired into the gate, in condition order. */
+	gate_nodes: string[];
+}
+
+/** The gate a chain waits at. */
+export interface ProgramGate {
+	node_ids: string[];
+	/** The Hold until node the chain is held at. */
+	wait_node: string;
+	/** Whether the gate needs all of its conditions, or any one. */
+	mode: "all" | "any";
+	/** Run time spent at the gate (paused time excluded); null until START. */
+	waited_s: number | null;
+	conditions: ProgramGateCondition[];
+}
+
+/** The steps some robots run together, and where they are in them. */
+export interface ProgramChain {
+	/** The chain's index in the program. */
 	chain: number;
+	/** The agents running it; an agent is in one chain only. */
+	agents: string[];
 	/** Index of the current step in `steps` (a chain may loop back). */
 	step_index: number;
-	steps_total: number;
-	/** Graph node of the current step (the last one once DONE). */
+	/** Graph node of the current step (the last one once DONE); "" when none. */
 	step_id: string;
 	state: ProgramStepState;
-	/**
-	 * The whole chain: each step's node (an action, or an On contact node),
-	 * the Hold until in front of it ("" when none) and what is wired into it.
-	 */
-	steps: {
-		step_id: string;
-		kind: "STEP" | "ON_CONTACT";
-		wait_node: string;
-		/** Whether that Hold until needs all of its inputs, or any one. */
-		mode: "all" | "any";
-		gate_nodes: string[];
-	}[];
+	/** The whole chain. */
+	steps: ProgramChainStep[];
 	/** The steps of this chain that have completed at least once. */
 	done_steps: string[];
-	/** The contact the agent is visiting (from an On contact node). */
+	/** The contact the chain is visiting (from an On contact node). */
 	contact?: { uid: string; lon: number; lat: number; node: string };
 	/** At an On contact node: how many of its Coverage's contacts it took. */
 	listening?: {
@@ -194,17 +241,22 @@ export interface ProgramProgress {
 		/** The Coverage is done: once every contact is taken, it moves on. */
 		source_done: boolean;
 	};
-	/** Present while the step waits at its gate. */
-	gate?: {
-		node_ids: string[];
-		/** The Wait node the agent is held at. */
-		wait_node: string;
-		/** Whether the Wait needs all of its conditions, or any one. */
-		mode: "all" | "any";
-		/** Run time spent at the gate (paused time excluded); null until START. */
-		waited_s: number | null;
-		conditions: ProgramGateCondition[];
-	};
+	/** Present while the chain waits at its gate. */
+	gate?: ProgramGate;
+}
+
+/**
+ * The chain an agent runs.
+ *
+ * @param program - `MissionFeedback.program`.
+ * @param agentId - The agent.
+ * @returns Its chain, or undefined when no chain lists it.
+ */
+export function programChainOf(
+	program: readonly ProgramChain[] | undefined,
+	agentId: string,
+): ProgramChain | undefined {
+	return program?.find((c) => c.agents.includes(agentId));
 }
 
 /**
@@ -212,9 +264,9 @@ export interface ProgramProgress {
  * version, and per task the vehicle, task id and waypoint geometry (coordinates,
  * orientation, speed, id, stop flag). Identical plans yield an identical string.
  *
- * It deliberately EXCLUDES everything that moves while the plan does not —
- * waypoint `eta` (recomputed every second while a v2 mission runs), `reached_at`,
- * and every per-task progress/timing field — so a consumer that only draws the
+ * It deliberately EXCLUDES everything that moves while the plan does not:
+ * waypoint `eta` (recomputed every second while a mission runs), `reached_at`,
+ * and every per-task progress/timing field, so a consumer that only draws the
  * plan can key on it and not rebuild once a second. The store's change detector
  * is {@link feedbackSignature}, which includes all of those.
  *
@@ -225,7 +277,7 @@ export function feedbackPlanSignature(fb: MissionFeedback): string {
 	const tasks = fb.tasks
 		.map(
 			(t) =>
-				`${t.vehicle_id}:${t.task_id ?? ""}:${t.est ?? ""}:${t.waypoints
+				`${t.vehicle_id}:${t.task_id ?? ""}:${t.est ?? ""}:${t.has_waypoints ? "" : "-"}${t.waypoints
 					.map(
 						(w) =>
 							`${w.lngLat[0]},${w.lngLat[1]},${w.orientation ?? ""},${w.average_speed ?? ""}` +
@@ -242,12 +294,14 @@ export function feedbackPlanSignature(fb: MissionFeedback): string {
 
 /**
  * A signature of EVERYTHING a feedback renders: the plan
- * ({@link feedbackPlanSignature}) plus waypoint `eta` / `reached_at`, every v2
- * per-task progress and timing field, and the mission's status history.
+ * ({@link feedbackPlanSignature}) plus waypoint `eta` / `reached_at`, every
+ * per-task progress and timing field, the status history, the issue detail and
+ * the program.
  *
- * This is the per-mission store's content-change detector: the timeline and the
- * "now playing" strip must re-render when a robot passes a waypoint or its ETA
- * moves, which a plan-only signature would hide.
+ * This is the per-mission store's content-change detector: the timeline, the
+ * "now playing" strip and the graph's live marks must re-render when a robot
+ * passes a waypoint, its ETA moves or a chain moves on, which a plan-only
+ * signature would hide.
  *
  * @param fb - The parsed feedback.
  * @returns A stable signature string for the whole rendered content.
@@ -266,27 +320,81 @@ export function feedbackSignature(fb: MissionFeedback): string {
 				`${t.eta_end ?? ""},${t.last_edge_feedback_at ?? ""}`,
 		)
 		.join("|");
-	const history = (fb.status_history ?? [])
-		.map((h) => `${h.status}@${h.at ?? ""}`)
-		.join(",");
+	const history =
+		fb.status_history == null
+			? "-"
+			: fb.status_history
+					.map((h) => `${h.status}@${h.at ?? ""}`)
+					.join(",");
 	return (
 		`${feedbackPlanSignature(fb)}||${progress}` +
-		`|${fb.schema ?? ""}|${fb.started_at ?? ""}|${fb.ended_at ?? ""}|${history}` +
+		`|${fb.started_at ?? ""}|${fb.ended_at ?? ""}|${history}` +
 		`|${fb.issue_code ?? ""}|${fb.issue_message ?? ""}|` +
 		(fb.issue_conflicts ?? [])
 			.map((c) => `${c.vehicle_id}@${c.mission_id}`)
 			.join(",") +
-		// `date` is what v1 feedback sorts and ages on, and `requested_status`
+		// `date` is what feedback sorts and ages on, and `requested_status`
 		// is rendered; omitting either left the store holding a stale copy.
-		`|${fb.date ?? ""}|${fb.requested_status ?? ""}`
+		`|${fb.date ?? ""}|${fb.requested_status ?? ""}` +
+		`|${fb.program ? JSON.stringify(fb.program) : "-"}`
 	);
 }
 
+// ============================================================================
+// Shared value readers (also used by the typed-message parser)
+// ============================================================================
+
+/** A finite number, else undefined. */
+export function finite(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value)
+		? value
+		: undefined;
+}
+
+/** A finite non-negative integer, else undefined. */
+export function nonNegativeInt(value: unknown): number | undefined {
+	const n = finite(value);
+	return n != null && Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
+/** A non-empty string, else undefined. */
+export function nonEmpty(value: unknown): string | undefined {
+	return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** The strings of an array (anything else dropped); [] when not an array. */
+export function strings(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter((n): n is string => typeof n === "string")
+		: [];
+}
+
+/** Clamp a progress to 0..1: a producer rounding to 1.0000001 must not draw a bar wider than its track. */
+export function clampProgress(value: number | undefined): number | undefined {
+	return value != null ? Math.min(1, Math.max(0, value)) : undefined;
+}
+
+/**
+ * Assign only the keys whose value is not undefined, so an absent value is an
+ * absent key (and `toEqual` expectations name exactly what was sent).
+ */
+export function defined<T extends object>(target: T, extra: Partial<T>): T {
+	for (const [key, value] of Object.entries(extra)) {
+		if (value !== undefined)
+			(target as Record<string, unknown>)[key] = value;
+	}
+	return target;
+}
+
+// ============================================================================
+// The stored document (`RuntimeDB.MissionFeedback`, served by the C2 REST server)
+// ============================================================================
+
 interface RawWaypoint {
-	coordinates?: [number, number];
-	average_speed?: number;
-	eta?: string | null;
-	orientation?: number | null;
+	coordinates?: unknown;
+	average_speed?: unknown;
+	eta?: unknown;
+	orientation?: unknown;
 	waypoint_id?: unknown;
 	objective_id?: unknown;
 	stop?: unknown;
@@ -294,9 +402,9 @@ interface RawWaypoint {
 }
 
 interface RawTask {
-	vehicle_id?: string;
-	est?: string | null;
-	waypoints?: RawWaypoint[];
+	vehicle_id?: unknown;
+	est?: unknown;
+	waypoints?: unknown;
 	task_id?: unknown;
 	state?: unknown;
 	current_waypoint_index?: unknown;
@@ -312,15 +420,15 @@ interface RawTask {
 	last_edge_feedback_at?: unknown;
 }
 
-interface RawFeedback {
-	mission_id?: string;
-	behavior?: number;
-	status?: number;
-	requested_status?: number;
-	date?: string;
-	issue?: number | null;
-	tasks?: RawTask[];
-	schema?: unknown;
+/** The stored document's keys, as the coordination writes them. */
+export interface FeedbackDocument {
+	mission_id?: unknown;
+	behavior?: unknown;
+	status?: unknown;
+	requested_status?: unknown;
+	date?: unknown;
+	issue?: unknown;
+	tasks?: unknown;
 	plan_version?: unknown;
 	planner_run_id?: unknown;
 	status_history?: unknown;
@@ -332,104 +440,93 @@ interface RawFeedback {
 	program?: unknown;
 }
 
-/** A finite number, else undefined. */
-function num(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value)
-		? value
-		: undefined;
-}
-
-/** A finite non-negative integer, else undefined. */
-function index(value: unknown): number | undefined {
-	const n = num(value);
-	return n != null && Number.isInteger(n) && n >= 0 ? n : undefined;
-}
-
-/** A non-empty string, else undefined. */
-function str(value: unknown): string | undefined {
-	return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
 /**
- * An optional time: a non-empty string, `null` when the producer sent an
- * explicit null ("not yet"), else undefined (absent / wrong type).
+ * An optional document time: a non-empty string, `null` for an explicit null,
+ * else undefined (absent / wrong type).
  */
-function time(value: unknown): string | null | undefined {
+function docTime(value: unknown): string | null | undefined {
 	if (value === null) return null;
-	return str(value);
+	return nonEmpty(value);
 }
 
 /** A `[lat, lon]` pair of finite numbers, else undefined. */
 function latLon(value: unknown): [number, number] | undefined {
 	if (!Array.isArray(value) || value.length < 2) return undefined;
-	const lat = num(value[0]);
-	const lon = num(value[1]);
+	const lat = finite(value[0]);
+	const lon = finite(value[1]);
 	return lat != null && lon != null ? [lat, lon] : undefined;
 }
 
 /** Parse `status_history`, dropping malformed entries. */
-function statusHistory(value: unknown): StatusHistoryEntry[] | undefined {
+function docStatusHistory(value: unknown): StatusHistoryEntry[] | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const out: StatusHistoryEntry[] = [];
 	for (const entry of value) {
 		if (entry == null || typeof entry !== "object") continue;
 		const e = entry as { status?: unknown; at?: unknown };
-		const status = num(e.status);
+		const status = finite(e.status);
 		if (status == null) continue;
-		out.push({ status: status as MissionStatus, at: str(e.at) ?? null });
+		out.push({
+			status: status as MissionStatus,
+			at: nonEmpty(e.at) ?? null,
+		});
 	}
 	return out;
 }
 
 /** Parse `issue_conflicts`, dropping entries without a string `vehicle_id`. */
-function issueConflicts(value: unknown): FeedbackIssueConflict[] | undefined {
+function docIssueConflicts(
+	value: unknown,
+): FeedbackIssueConflict[] | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const out: FeedbackIssueConflict[] = [];
 	for (const entry of value) {
 		if (entry == null || typeof entry !== "object") continue;
 		const e = entry as { vehicle_id?: unknown; mission_id?: unknown };
-		const vehicle = str(e.vehicle_id);
+		const vehicle = nonEmpty(e.vehicle_id);
 		if (!vehicle) continue;
-		out.push({ vehicle_id: vehicle, mission_id: str(e.mission_id) ?? "" });
+		out.push({
+			vehicle_id: vehicle,
+			mission_id: uuidToString(e.mission_id) ?? "",
+		});
 	}
 	return out;
 }
 
-const PROGRAM_STATES: readonly ProgramStepState[] = [
-	"WAITING",
-	"GATED",
-	"PLANNING",
-	"READY",
-	"RUNNING",
-	"LISTENING",
-	"DONE",
-	"FAILED",
-];
+/** A document gate or step `mode`. */
+function docMode(value: unknown): "all" | "any" {
+	return value === "any" ? "any" : "all";
+}
 
-/** Parse `program`, dropping agents whose entry is not usable. */
-function programProgress(
-	value: unknown,
-): Record<string, ProgramProgress> | undefined {
+/**
+ * Parse the document's `program`, keyed by agent, into one entry per chain.
+ *
+ * Every agent of a chain carries the same entry (the chain's), so the agents
+ * are grouped on `chain` and the first entry of each chain is the chain's.
+ * An entry whose state is not a known one, or without a step index, is
+ * dropped.
+ */
+function docProgram(value: unknown): ProgramChain[] | undefined {
 	if (value == null || typeof value !== "object" || Array.isArray(value))
 		return undefined;
-	const out: Record<string, ProgramProgress> = {};
+	const byChain = new Map<number, ProgramChain>();
 	for (const [agent, entry] of Object.entries(value)) {
 		if (entry == null || typeof entry !== "object") continue;
 		const e = entry as Record<string, unknown>;
 		const state = e.state as ProgramStepState;
-		const stepIndex = index(e.step_index);
-		const stepsTotal = index(e.steps_total);
-		if (
-			!PROGRAM_STATES.includes(state) ||
-			stepIndex == null ||
-			stepsTotal == null
-		)
+		const stepIndex = nonNegativeInt(e.step_index);
+		if (!PROGRAM_STATES.includes(state) || stepIndex == null) continue;
+		const chainIndex = nonNegativeInt(e.chain) ?? 0;
+		const known = byChain.get(chainIndex);
+		if (known) {
+			known.agents.push(agent);
 			continue;
-		const progress: ProgramProgress = {
-			chain: index(e.chain) ?? 0,
+		}
+		const chain: ProgramChain = {
+			chain: chainIndex,
+			agents: [agent],
 			step_index: stepIndex,
-			steps_total: stepsTotal,
-			step_id: str(e.step_id) ?? "",
+			step_id: nonEmpty(e.step_id) ?? "",
 			state,
 			steps: (Array.isArray(e.steps) ? e.steps : [])
 				.filter(
@@ -437,44 +534,37 @@ function programProgress(
 						st != null && typeof st === "object",
 				)
 				.map((st) => ({
-					step_id: str(st.step_id) ?? "",
+					step_id: nonEmpty(st.step_id) ?? "",
 					kind:
 						st.kind === "ON_CONTACT"
 							? ("ON_CONTACT" as const)
 							: ("STEP" as const),
-					wait_node: str(st.wait_node) ?? "",
-					mode:
-						st.mode === "any" ? ("any" as const) : ("all" as const),
-					gate_nodes: Array.isArray(st.gate_nodes)
-						? st.gate_nodes.filter(
-								(n): n is string => typeof n === "string",
-							)
-						: [],
+					wait_node: nonEmpty(st.wait_node) ?? "",
+					mode: docMode(st.mode),
+					gate_nodes: strings(st.gate_nodes),
 				})),
-			done_steps: Array.isArray(e.done_steps)
-				? e.done_steps.filter((n): n is string => typeof n === "string")
-				: [],
+			done_steps: strings(e.done_steps),
 		};
 		const contact = e.contact as Record<string, unknown> | undefined;
 		if (contact != null && typeof contact === "object") {
-			const lon = num(contact.lon);
-			const lat = num(contact.lat);
+			const lon = finite(contact.lon);
+			const lat = finite(contact.lat);
 			if (lon != null && lat != null) {
-				progress.contact = {
-					uid: str(contact.uid) ?? "",
+				chain.contact = {
+					uid: nonEmpty(contact.uid) ?? "",
 					lon,
 					lat,
-					node: str(contact.node) ?? "",
+					node: nonEmpty(contact.node) ?? "",
 				};
 			}
 		}
 		const listening = e.listening as Record<string, unknown> | undefined;
 		if (listening != null && typeof listening === "object") {
-			progress.listening = {
-				node: str(listening.node) ?? "",
-				source_step: str(listening.source_step) ?? "",
-				taken: index(listening.taken) ?? 0,
-				found: index(listening.found) ?? 0,
+			chain.listening = {
+				node: nonEmpty(listening.node) ?? "",
+				source_step: nonEmpty(listening.source_step) ?? "",
+				taken: nonNegativeInt(listening.taken) ?? 0,
+				found: nonNegativeInt(listening.found) ?? 0,
 				source_done: listening.source_done === true,
 			};
 		}
@@ -483,158 +573,149 @@ function programProgress(
 			const conditions = Array.isArray(gate.conditions)
 				? gate.conditions
 				: [];
-			progress.gate = {
-				node_ids: Array.isArray(gate.node_ids)
-					? gate.node_ids.filter(
-							(n): n is string => typeof n === "string",
-						)
-					: [],
-				wait_node: str(gate.wait_node) ?? "",
-				mode: gate.mode === "any" ? "any" : "all",
-				waited_s: num(gate.waited_s) ?? null,
+			chain.gate = {
+				node_ids: strings(gate.node_ids),
+				wait_node: nonEmpty(gate.wait_node) ?? "",
+				mode: docMode(gate.mode),
+				waited_s: finite(gate.waited_s) ?? null,
 				conditions: conditions
 					.filter(
 						(c): c is Record<string, unknown> =>
 							c != null && typeof c === "object",
 					)
-					.map((c) => ({
-						node_id: str(c.node_id) ?? "",
-						op: str(c.op) ?? "",
-						key: str(c.key) ?? "",
-						threshold: num(c.threshold) ?? 0,
-						negate: c.negate === true,
-						holds: c.holds === true,
-						...(num(c.value) != null
-							? { value: num(c.value) }
-							: {}),
-					})),
+					.map((c) =>
+						defined<ProgramGateCondition>(
+							{
+								node_id: nonEmpty(c.node_id) ?? "",
+								op: nonEmpty(c.op) ?? "",
+								key: nonEmpty(c.key) ?? "",
+								threshold: finite(c.threshold) ?? 0,
+								negate: c.negate === true,
+								holds: c.holds === true,
+							},
+							{ value: finite(c.value) },
+						),
+					),
 			};
 		}
-		out[agent] = progress;
+		byChain.set(chainIndex, chain);
 	}
-	return out;
+	return [...byChain.values()].sort((a, b) => a.chain - b.chain);
+}
+
+/** Parse one document task. */
+function docTask(t: RawTask): FeedbackTask {
+	const position = latLon(t.position);
+	const hasWaypoints = Array.isArray(t.waypoints);
+	return defined<FeedbackTask>(
+		{
+			vehicle_id: nonEmpty(t.vehicle_id) ?? "",
+			est: docTime(t.est) ?? null,
+			has_waypoints: hasWaypoints,
+			waypoints: (hasWaypoints ? (t.waypoints as unknown[]) : [])
+				.filter(
+					(w): w is RawWaypoint => w != null && typeof w === "object",
+				)
+				.flatMap((w) => {
+					const coordinates = latLon(w.coordinates);
+					if (!coordinates) return [];
+					const [lat, lng] = coordinates;
+					return [
+						defined<FeedbackWaypoint>(
+							{
+								coordinates: [lat, lng],
+								lngLat: [lng, lat],
+								eta: docTime(w.eta) ?? null,
+								orientation: finite(w.orientation) ?? null,
+							},
+							{
+								average_speed: finite(w.average_speed),
+								waypoint_id: nonEmpty(w.waypoint_id),
+								objective_id: nonEmpty(w.objective_id),
+								stop:
+									typeof w.stop === "boolean"
+										? w.stop
+										: undefined,
+								reached_at: docTime(w.reached_at),
+							},
+						),
+					];
+				}),
+		},
+		{
+			task_id: nonEmpty(t.task_id),
+			state: nonNegativeInt(t.state),
+			current_waypoint_index: nonNegativeInt(t.current_waypoint_index),
+			dispatched_at: docTime(t.dispatched_at),
+			started_at: docTime(t.started_at),
+			ended_at: docTime(t.ended_at),
+			position,
+			positionLngLat: position ? [position[1], position[0]] : undefined,
+			speed_mps: finite(t.speed_mps),
+			distance_to_next_m: finite(t.distance_to_next_m),
+			remaining_m: finite(t.remaining_m),
+			progress: clampProgress(finite(t.progress)),
+			eta_end: docTime(t.eta_end),
+			last_edge_feedback_at: docTime(t.last_edge_feedback_at),
+		},
+	);
 }
 
 /**
- * Assign only the keys whose value is not undefined, so a v1 payload yields an
- * object with exactly the v1 keys (existing `toEqual` expectations hold).
+ * Parse a stored feedback document (`RuntimeDB.MissionFeedback`, as the C2 REST
+ * server returns it) into the model.
+ *
+ * A key the document does not carry stays absent, and a value of the wrong type
+ * is dropped rather than coerced: a wrong value on the screen is worse than
+ * "n/a".
+ *
+ * @param raw - The document, or its JSON text.
+ * @returns The feedback, or null if it can't be parsed or lacks a mission id.
  */
-function defined<T extends object>(target: T, extra: Partial<T>): T {
-	for (const [key, value] of Object.entries(extra)) {
-		if (value !== undefined)
-			(target as Record<string, unknown>)[key] = value;
-	}
-	return target;
-}
-
-/**
- * Parse the JSON-string `mission_feedback` field into a typed object.
- * @param raw - The `mission_feedback` string (or an already-parsed object).
- * @returns The typed feedback, or null if it can't be parsed / lacks a mission id.
- */
-export function parseMissionFeedback(
-	raw: string | RawFeedback | null | undefined,
+export function parseFeedbackDocument(
+	raw: string | FeedbackDocument | null | undefined,
 ): MissionFeedback | null {
 	if (raw == null) return null;
 
-	let obj: RawFeedback;
+	let obj: FeedbackDocument;
 	try {
-		obj = typeof raw === "string" ? (JSON.parse(raw) as RawFeedback) : raw;
+		obj =
+			typeof raw === "string"
+				? (JSON.parse(raw) as FeedbackDocument)
+				: raw;
 	} catch {
 		return null;
 	}
-	if (!obj || typeof obj.mission_id !== "string") return null;
+	if (!obj || typeof obj !== "object" || typeof obj.mission_id !== "string")
+		return null;
+	const missionId = uuidToString(obj.mission_id);
+	if (!missionId) return null;
 
-	const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
-	const tasks: FeedbackTask[] = rawTasks
+	const tasks = (Array.isArray(obj.tasks) ? obj.tasks : [])
 		.filter((t): t is RawTask => t != null && typeof t === "object")
-		.map((t) => {
-			const position = latLon(t.position);
-			const progress = num(t.progress);
-			return defined<FeedbackTask>(
-				{
-					vehicle_id: t.vehicle_id ?? "",
-					est: t.est ?? null,
-					waypoints: (Array.isArray(t.waypoints) ? t.waypoints : [])
-						.filter(
-							(w) =>
-								w != null &&
-								Array.isArray(w.coordinates) &&
-								w.coordinates.length >= 2,
-						)
-						.map((w) => {
-							const [lat, lng] = w.coordinates as [
-								number,
-								number,
-							];
-							return defined<FeedbackWaypoint>(
-								{
-									coordinates: [lat, lng],
-									lngLat: [lng, lat],
-									average_speed: w.average_speed,
-									eta: w.eta ?? null,
-									orientation: w.orientation ?? null,
-								},
-								{
-									waypoint_id: str(w.waypoint_id),
-									objective_id: str(w.objective_id),
-									stop:
-										typeof w.stop === "boolean"
-											? w.stop
-											: undefined,
-									reached_at: time(w.reached_at),
-								},
-							);
-						}),
-				},
-				{
-					task_id: str(t.task_id),
-					state: index(t.state),
-					current_waypoint_index: index(t.current_waypoint_index),
-					dispatched_at: time(t.dispatched_at),
-					started_at: time(t.started_at),
-					ended_at: time(t.ended_at),
-					position,
-					positionLngLat: position
-						? [position[1], position[0]]
-						: undefined,
-					speed_mps: num(t.speed_mps),
-					distance_to_next_m: num(t.distance_to_next_m),
-					remaining_m: num(t.remaining_m),
-					// Clamp: a producer rounding to 1.0000001 must not draw a
-					// bar wider than its track.
-					progress:
-						progress != null
-							? Math.min(1, Math.max(0, progress))
-							: undefined,
-					eta_end: time(t.eta_end),
-					last_edge_feedback_at: time(t.last_edge_feedback_at),
-				},
-			);
-		});
+		.map(docTask);
 
 	return defined<MissionFeedback>(
 		{
-			mission_id: obj.mission_id,
-			behavior: obj.behavior as MissionBehavior | undefined,
-			status: (obj.status ?? MissionStatus.NONE) as MissionStatus,
-			requested_status: obj.requested_status as
-				MissionStatusRequest | undefined,
-			date: obj.date,
-			issue: obj.issue ?? null,
+			mission_id: missionId,
+			status: (finite(obj.status) ?? MissionStatus.NONE) as MissionStatus,
+			issue: nonNegativeInt(obj.issue) ?? null,
 			tasks,
 		},
 		{
-			schema: num(obj.schema),
-			plan_version: num(obj.plan_version),
-			planner_run_id: str(obj.planner_run_id),
-			status_history: statusHistory(obj.status_history),
-			started_at: time(obj.started_at),
-			ended_at: time(obj.ended_at),
-			issue_code: str(obj.issue_code),
-			issue_message: str(obj.issue_message),
-			issue_conflicts: issueConflicts(obj.issue_conflicts),
-			program: programProgress(obj.program),
+			behavior: finite(obj.behavior) as MissionBehavior | undefined,
+			requested_status: finite(obj.requested_status) as
+				MissionStatusRequest | undefined,
+			date: nonEmpty(obj.date),
+			plan_version: finite(obj.plan_version),
+			planner_run_id: nonEmpty(obj.planner_run_id),
+			status_history: docStatusHistory(obj.status_history),
+			started_at: docTime(obj.started_at),
+			ended_at: docTime(obj.ended_at),
+			issue_code: nonEmpty(obj.issue_code),
+			issue_message: nonEmpty(obj.issue_message),
+			issue_conflicts: docIssueConflicts(obj.issue_conflicts),
+			program: docProgram(obj.program),
 		},
 	);
 }

@@ -124,3 +124,50 @@ export function sameUuid(
 	const ka = uuidKey(a);
 	return ka.length > 0 && ka === uuidKey(b);
 }
+
+/**
+ * Whether a string is a canonical 8-4-4-4-12 UUID (any case, no surrounding
+ * whitespace).
+ *
+ * The C2 database server accepts nothing else as a stored mission id (plus the
+ * `<uuid>:graph` / `<uuid>:assets` sibling forms), and `:5001 initialize`
+ * refuses a non-UUID `mission_id`, so this is the shape every id the plugin
+ * mints must have.
+ *
+ * @param value - Any value.
+ * @returns True when `value` is a UUID string.
+ */
+export function isUuidString(value: unknown): value is string {
+	return typeof value === "string" && UUID_STRING.test(value);
+}
+
+/**
+ * Mint a random (version 4) UUID in canonical lowercase form.
+ *
+ * `crypto.randomUUID` exists only in a secure context (HTTPS or localhost), and
+ * a dashboard served over plain HTTP to a LAN address has none, so this falls
+ * back to `crypto.getRandomValues` (available in every context), then to
+ * `Math.random` where there is no Web Crypto at all (old runtimes, SSR). Every
+ * path yields a UUID: the C2 refuses any other mission id.
+ *
+ * @returns A new v4 UUID.
+ */
+export function randomUuid(): string {
+	const c =
+		typeof globalThis !== "undefined"
+			? (globalThis.crypto as Crypto | undefined)
+			: undefined;
+	if (c && typeof c.randomUUID === "function") return c.randomUUID();
+	const bytes = new Uint8Array(UUID_BYTES);
+	if (c && typeof c.getRandomValues === "function") {
+		c.getRandomValues(bytes);
+	} else {
+		for (let i = 0; i < UUID_BYTES; i++) {
+			bytes[i] = Math.floor(Math.random() * 256);
+		}
+	}
+	// RFC 4122 version 4, variant 10xx.
+	bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+	bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+	return bytesToUuid(bytes) as string;
+}

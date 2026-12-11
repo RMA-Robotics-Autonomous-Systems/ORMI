@@ -16,9 +16,9 @@ import { cleanMissionConfig } from "./mission-editor-helpers";
  *
  * THE RULE — the operator's live draft is authoritative whenever one is loaded.
  * It is cleaned first ({@link cleanMissionConfig}), exactly as the editor's save
- * path does, so the half-formed optional blocks JSON-Forms materializes (`transit:
- * {}` and friends) do not reach the C2 — and so the signature recorded afterwards
- * matches the one the dirty-gate computes.
+ * path does, so a half-formed optional block and the retired fields do not
+ * reach the C2, and so the signature recorded afterwards matches the one the
+ * dirty-gate computes.
  *
  * The stored config is used only when no draft is loaded at all. There is no
  * empty-stub fallback: submitting a fabricated stub is what turned a backend

@@ -1,8 +1,4 @@
-import {
-	MissionBehavior,
-	VehicleFormation,
-	VEHICLE_FORMATION_VALUES,
-} from "./c2-types";
+import { MissionBehavior } from "./c2-types";
 
 /**
  * Mission-config validator (defensive frontend guard for the C2 planner).
@@ -27,7 +23,7 @@ export type IssueSeverity = "error" | "warning";
 
 /** A single, operator-facing validation issue with a precise JSON path. */
 export interface MissionConfigIssue {
-	/** Dotted JSON path, e.g. `transit.desired_vehicle_constraints.max_speed`. */
+	/** Dotted JSON path, e.g. `objective.geometries[0].geometry.coordinates`. */
 	path: string;
 	/** Human-readable, operator-facing description. */
 	message: string;
@@ -69,25 +65,6 @@ const VALID_BEHAVIORS = new Set<number>([
 	MissionBehavior.NAVIGATE_NO_PLANNING,
 ]);
 
-/**
- * Valid `VehicleFormation` values — DERIVED from the enum, not restated.
- *
- * This was a hard-coded `0`/`6` pair, one of three independent definitions of
- * the same 0–6 set (the others: the `VehicleFormation` enum and the JSON-Forms
- * `oneOf` in `mission-config-schema.ts`). All three now come from
- * `VEHICLE_FORMATION_LABELS`, so widening the C2 `Formation` enum is one edit.
- */
-const VALID_FORMATIONS = new Set<number>(VEHICLE_FORMATION_VALUES);
-/** Human list of the accepted values, for the error message. */
-const FORMATION_NAMES = VEHICLE_FORMATION_VALUES.map(
-	(value) => VehicleFormation[value],
-).join(", ");
-/**
- * The accepted range as the operator reads it ("0–6"), derived from the same
- * values so the message cannot contradict the check when the enum widens.
- */
-const FORMATION_RANGE = `${Math.min(...VEHICLE_FORMATION_VALUES)}–${Math.max(...VEHICLE_FORMATION_VALUES)}`;
-
 /** Loose ISO-8601 date-time shape (date, optional time, optional offset/Z). */
 const ISO8601 =
 	/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -120,30 +97,6 @@ function checkOptionalBoolean(
 	if (!(key in parent) || parent[key] === undefined) return;
 	if (typeof parent[key] !== "boolean") {
 		issues.error(path, `${label} must be true or false.`);
-	}
-}
-
-/** Validate an optional vehicle-formation enum (number in 0..6). */
-function checkOptionalFormation(
-	issues: IssueList,
-	parent: JsonObject,
-	key: string,
-	path: string,
-): void {
-	if (!(key in parent) || parent[key] === undefined) return;
-	const value = parent[key];
-	if (!isNumber(value)) {
-		issues.error(
-			path,
-			`Vehicle formation must be a number (${FORMATION_RANGE}).`,
-		);
-		return;
-	}
-	if (!VALID_FORMATIONS.has(value)) {
-		issues.error(
-			path,
-			`Vehicle formation must be one of ${FORMATION_RANGE} (${FORMATION_NAMES}); got ${String(value)}.`,
-		);
 	}
 }
 
@@ -283,8 +236,7 @@ function checkCoordinates(
  * inline `geometry` object with required flat `coordinates`. A valid feature_id
  * WINS — it short-circuits inline-geometry validation, mirroring the C2, which
  * ignores any inline geometry when a feature reference is present. Used at
- * `objective.geometries[]`, `objective.line_of_sight`, `start.geometry`, and
- * `transit.geofence`.
+ * `objective.geometries[]` and `objective.line_of_sight`.
  */
 function checkGeometry(issues: IssueList, value: unknown, path: string): void {
 	if (!isObject(value)) {
@@ -418,96 +370,6 @@ function checkOrientationOrigin(
 	);
 }
 
-/**
- * Validate `transit.desired_vehicle_constraints` (`VehicleDesiredConstraints`).
- * All fields are optional numbers (present-but-non-number → error). Planner rules:
- * `max_speed` (if present) > 0; accel/decel/jerk (if present) ≥ 0.
- */
-function checkVehicleConstraints(
-	issues: IssueList,
-	value: unknown,
-	path: string,
-): void {
-	if (!isObject(value)) {
-		issues.error(path, "desired_vehicle_constraints must be an object.");
-		return;
-	}
-
-	const numericFields: ReadonlyArray<[key: string, label: string]> = [
-		["max_speed", "Max speed"],
-		["max_acceleration", "Max acceleration"],
-		["max_jerk", "Max jerk"],
-		["max_deceleration", "Max deceleration"],
-		["max_straight_slope", "Max straight slope"],
-		["max_side_slope", "Max side slope"],
-	];
-	for (const [key, label] of numericFields) {
-		checkOptionalNumber(issues, value, key, `${path}.${key}`, label);
-	}
-
-	// Planner-practical rules.
-	if ("max_speed" in value && value.max_speed !== undefined) {
-		const speed = value.max_speed;
-		if (isNumber(speed) && speed <= 0) {
-			issues.error(
-				`${path}.max_speed`,
-				"Max speed must be greater than 0.",
-			);
-		}
-	} else {
-		issues.warning(
-			`${path}.max_speed`,
-			"No max speed set. The planner will use its default.",
-		);
-	}
-
-	for (const [key, label] of [
-		["max_acceleration", "Max acceleration"],
-		["max_jerk", "Max jerk"],
-		["max_deceleration", "Max deceleration"],
-	] as const) {
-		const entry = value[key];
-		if (isNumber(entry) && entry < 0) {
-			issues.error(`${path}.${key}`, `${label} must be 0 or greater.`);
-		}
-	}
-}
-
-/** Validate `transit.optimalization` (`MissionOptimalization`). */
-function checkOptimalization(
-	issues: IssueList,
-	value: unknown,
-	path: string,
-): void {
-	if (!isObject(value)) {
-		issues.error(path, "optimalization must be an object.");
-		return;
-	}
-	checkOptionalNumber(
-		issues,
-		value,
-		"visibility",
-		`${path}.visibility`,
-		"Visibility",
-	);
-	checkOptionalNumber(issues, value, "energy", `${path}.energy`, "Energy");
-
-	if ("road_usage" in value && value.road_usage !== undefined) {
-		const usage = value.road_usage;
-		if (!isNumber(usage)) {
-			issues.error(
-				`${path}.road_usage`,
-				"Road usage must be a number (0–100).",
-			);
-		} else if (usage < 0 || usage > 100) {
-			issues.error(
-				`${path}.road_usage`,
-				`Road usage must be between 0 and 100; got ${usage}.`,
-			);
-		}
-	}
-}
-
 /** Validate the `objective` (`MissionObjective`) block. */
 function checkObjective(issues: IssueList, value: unknown, path: string): void {
 	if (!isObject(value)) {
@@ -551,20 +413,6 @@ function checkObjective(issues: IssueList, value: unknown, path: string): void {
 		`${path}.maximum_distance`,
 		"Maximum distance",
 	);
-	checkOptionalFormation(
-		issues,
-		value,
-		"vehicle_formation",
-		`${path}.vehicle_formation`,
-	);
-	checkOptionalNumber(
-		issues,
-		value,
-		"vehicle_formation_distance",
-		`${path}.vehicle_formation_distance`,
-		"Vehicle formation distance",
-	);
-
 	if (
 		"vehicle_orientation" in value &&
 		value.vehicle_orientation !== undefined
@@ -706,116 +554,6 @@ function checkNavigateAdvisories(issues: IssueList, config: JsonObject): void {
 	}
 }
 
-/** Validate the `start` (`MissionStart`) block (optional top-level). */
-function checkStart(issues: IssueList, value: unknown, path: string): void {
-	if (!isObject(value)) {
-		issues.error(path, "start must be an object.");
-		return;
-	}
-
-	if (!("geometry" in value) || value.geometry === undefined) {
-		issues.error(`${path}.geometry`, "start.geometry is required.");
-	} else {
-		checkGeometry(issues, value.geometry, `${path}.geometry`);
-	}
-
-	checkOptionalNumber(
-		issues,
-		value,
-		"tolerance_distance",
-		`${path}.tolerance_distance`,
-		"Tolerance distance",
-	);
-	checkOptionalFormation(
-		issues,
-		value,
-		"vehicle_formation",
-		`${path}.vehicle_formation`,
-	);
-	checkOptionalNumber(
-		issues,
-		value,
-		"vehicle_formation_distances",
-		`${path}.vehicle_formation_distances`,
-		"Vehicle formation distances",
-	);
-	checkOptionalNumberArray(
-		issues,
-		value,
-		"vehicle_orientation",
-		`${path}.vehicle_orientation`,
-		"vehicle_orientation",
-	);
-	checkOptionalBoolean(
-		issues,
-		value,
-		"maximize_coverage",
-		`${path}.maximize_coverage`,
-		"maximize_coverage",
-	);
-
-	if ("start_time" in value && value.start_time !== undefined) {
-		checkMissionTime(issues, value.start_time, `${path}.start_time`);
-	}
-}
-
-/** Validate the `transit` (`MissionTransit`) block (optional top-level). */
-function checkTransit(issues: IssueList, value: unknown, path: string): void {
-	if (!isObject(value)) {
-		issues.error(path, "transit must be an object.");
-		return;
-	}
-
-	// C2 crashes if `transit` is present but `desired_vehicle_constraints` is missing.
-	if (
-		!("desired_vehicle_constraints" in value) ||
-		value.desired_vehicle_constraints === undefined
-	) {
-		issues.error(
-			`${path}.desired_vehicle_constraints`,
-			"transit.desired_vehicle_constraints is required when transit is set.",
-		);
-	} else {
-		checkVehicleConstraints(
-			issues,
-			value.desired_vehicle_constraints,
-			`${path}.desired_vehicle_constraints`,
-		);
-	}
-
-	if ("geofence" in value && value.geofence !== undefined) {
-		checkGeometry(issues, value.geofence, `${path}.geofence`);
-	}
-	checkOptionalBoolean(
-		issues,
-		value,
-		"geofence_maximum_coverage",
-		`${path}.geofence_maximum_coverage`,
-		"geofence_maximum_coverage",
-	);
-	checkOptionalFormation(
-		issues,
-		value,
-		"vehicle_formation",
-		`${path}.vehicle_formation`,
-	);
-	checkOptionalNumber(
-		issues,
-		value,
-		"vehicle_formation_distance",
-		`${path}.vehicle_formation_distance`,
-		"Vehicle formation distance",
-	);
-
-	if ("optimalization" in value && value.optimalization !== undefined) {
-		checkOptimalization(
-			issues,
-			value.optimalization,
-			`${path}.optimalization`,
-		);
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -900,15 +638,10 @@ export function validateMissionConfig(config: unknown): MissionConfigIssue[] {
 	// vehicles and objective.geometries are all in scope and well-formed.
 	checkNavigateAdvisories(issues, config);
 
-	// start — optional.
-	if ("start" in config && config.start !== undefined) {
-		checkStart(issues, config.start, "start");
-	}
-
-	// transit — optional.
-	if ("transit" in config && config.transit !== undefined) {
-		checkTransit(issues, config.transit, "transit");
-	}
+	// `start` / `transit` and the objective's formation keys are not checked:
+	// nothing in the C2 reads them any more (`RETIRED_MISSION_KEYS`), so a
+	// mission stored before their removal never blocks a save on them, and the
+	// save drops them (`cleanMissionConfig`).
 
 	return issues.issues;
 }

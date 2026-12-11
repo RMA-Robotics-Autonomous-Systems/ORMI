@@ -2,7 +2,7 @@
  * Operator words for the mission config's backend field paths.
  *
  * THE DEFECT THIS REMOVES — `validateMissionConfig` carries a dotted JSON path
- * on every issue (`vehicles`, `objective.geometries`, `start.geometry`), and the
+ * on every issue (`vehicles`, `objective.geometries`), and the
  * readiness panels render it verbatim, in monospace, in front of the message:
  *
  * ```
@@ -19,9 +19,9 @@
  * THE RULE — the path is translated where one is known, and is otherwise left
  * exactly as it is. Translating is a lookup against a table of the paths an
  * operator actually meets; there is deliberately no heuristic that prettifies an
- * arbitrary path (`transit.desired_vehicle_constraints.max_speed` becomes
- * "Transit desired vehicle constraints max speed", which is longer, no clearer,
- * and no longer greppable). An unknown path stays raw: losing the only handle a
+ * arbitrary path (`objective.maximize_coverage_distances` becomes
+ * "Objective maximize coverage distances", which is longer, no clearer, and no
+ * longer greppable). An unknown path stays raw: losing the only handle a
  * support conversation has is worse than showing one.
  *
  * Pure data + pure functions — no React, no store, so both the panel and any
@@ -34,11 +34,11 @@ import type { MissionConfigIssue } from "../types/mission-config-validation";
 /**
  * Backend path → the words an operator reads.
  *
- * Kept to the paths a mission that is being authored actually trips: the four
- * fields the graph editor derives, the objective block, and the optional start
- * block the map can write. The deeper `transit.*` constraint paths are omitted
- * on purpose — nothing in this build authors them, so an issue there is a
- * hand-edited or upstream config and the raw path is the useful thing to show.
+ * Kept to the paths a mission that is being authored actually trips: the
+ * fields the graph editor derives and the objective block. Deeper objective
+ * paths are omitted on purpose: nothing in this build authors them, so an
+ * issue there is a hand-edited or upstream config and the raw path is the
+ * useful thing to show.
  */
 const FIELD_WORDS: Readonly<Record<string, string>> = {
 	name: "Mission name",
@@ -48,10 +48,6 @@ const FIELD_WORDS: Readonly<Record<string, string>> = {
 	objective: "Objective",
 	"objective.geometries": "Objectives",
 	"objective.line_of_sight": "Line of sight",
-	start: "Start",
-	"start.geometry": "Start point",
-	"start.time": "Start time",
-	transit: "Transit",
 };
 
 /** `objective.geometries[3]`, and anything hanging off one. */

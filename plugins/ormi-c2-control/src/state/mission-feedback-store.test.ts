@@ -14,7 +14,7 @@ import {
 } from "./mission-feedback-store";
 import {
 	MissionFeedback,
-	parseMissionFeedback,
+	parseFeedbackDocument,
 } from "../types/mission-feedback";
 
 /**
@@ -31,7 +31,7 @@ function feedback(
 	lng = 4.39,
 	lat = 50.84,
 ): MissionFeedback {
-	const fb = parseMissionFeedback({
+	const fb = parseFeedbackDocument({
 		mission_id: missionId,
 		status,
 		tasks: [

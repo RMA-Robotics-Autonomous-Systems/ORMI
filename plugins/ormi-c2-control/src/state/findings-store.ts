@@ -11,7 +11,7 @@
  * `superseded_by`, not a deletion."* So {@link recordFinding} inserts, and the
  * only thing a later message for a known uid may do is **add** a supersession
  * (and only while the record does not already carry one). Nothing here ever
- * rewrites a stored finding's position, confidence or essence, and nothing ever
+ * rewrites a stored finding's position or confidence, and nothing ever
  * removes one.
  *
  * Supersession arriving as a repeat of an existing uid is how the wire

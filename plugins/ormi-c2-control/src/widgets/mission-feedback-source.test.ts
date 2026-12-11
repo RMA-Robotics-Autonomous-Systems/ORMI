@@ -6,13 +6,25 @@ import {
 	publishNewFeedbackMessages,
 } from "./mission-feedback-source";
 
-/** A minimal valid `mission_feedback` JSON payload for `mission_id`. */
-function feedbackJson(missionId: string, status = MissionStatus.NONE): string {
-	return JSON.stringify({
-		mission_id: missionId,
+/** A minimal typed `c2_msgs/msg/MissionFeedback` for `missionId`. */
+function feedbackMsg(missionId: string, status = MissionStatus.NONE) {
+	return {
+		mission_id: { uuid: missionId },
+		date: { sec: 1789723200, nanosec: 0 },
+		behavior: 0,
 		status,
+		requested_status: 0,
+		issue: [],
+		issue_detail: [],
+		plan_version: [],
+		planner_run_id: [],
+		has_status_history: false,
+		status_history: [],
+		started_at: [],
+		ended_at: [],
 		tasks: [],
-	});
+		program: [],
+	};
 }
 
 /** Build a size-1 buffered sources map from a list of buffer tails. */
@@ -32,36 +44,22 @@ describe("latestFeedback", () => {
 		expect(latestFeedback(sourcesOf([undefined]))).toBeNull();
 	});
 
-	it("parses the JSON-string `mission_feedback` wrapper field", () => {
-		const sources = sourcesOf([
-			{ mission_id: "m1", mission_feedback: feedbackJson("m1") },
-		]);
-		const result = latestFeedback(sources);
-		expect(result).not.toBeNull();
+	it("parses a typed message", () => {
+		const result = latestFeedback(sourcesOf([feedbackMsg("m1")]));
 		expect(result?.mission_id).toBe("m1");
-	});
-
-	it("tolerates an already-parsed feedback object (no wrapper string)", () => {
-		const sources = sourcesOf([
-			{ mission_id: "m2", status: MissionStatus.NONE, tasks: [] },
-		]);
-		const result = latestFeedback(sources);
-		expect(result?.mission_id).toBe("m2");
+		expect(result?.status_history).toBeUndefined();
 	});
 
 	it("reads the LAST element of a multi-element buffer", () => {
-		const sources = sourcesOf([
-			{ mission_id: "old", mission_feedback: feedbackJson("old") },
-			{ mission_id: "new", mission_feedback: feedbackJson("new") },
-		]);
+		const sources = sourcesOf([feedbackMsg("old"), feedbackMsg("new")]);
 		expect(latestFeedback(sources)?.mission_id).toBe("new");
 	});
 
 	it("returns the last successfully-parsed candidate across sources", () => {
-		// First source parses; second is garbage and must not blank the result.
+		// First source parses; second carries no id and must not blank the result.
 		const sources = sourcesOf(
-			[{ mission_id: "ok", mission_feedback: feedbackJson("ok") }],
-			[{ mission_feedback: "not-json" }],
+			[feedbackMsg("ok")],
+			[{ ...feedbackMsg("x"), mission_id: { uuid: [] } }],
 		);
 		expect(latestFeedback(sources)?.mission_id).toBe("ok");
 	});
@@ -77,7 +75,7 @@ describe("publishNewFeedbackMessages (freshness)", () => {
 		const seen = new WeakSet<object>();
 		const got: string[] = [];
 		const publish = (fb: { mission_id: string }) => got.push(fb.mission_id);
-		const msg = () => ({ mission_feedback: feedbackJson("m", 5) });
+		const msg = () => feedbackMsg("m", 5);
 
 		publishNewFeedbackMessages(sourcesOf([msg()]), seen, publish);
 		// Same content, new message (a new buffer array, as the provider makes).
@@ -89,7 +87,7 @@ describe("publishNewFeedbackMessages (freshness)", () => {
 		const seen = new WeakSet<object>();
 		const got: string[] = [];
 		const publish = (fb: { mission_id: string }) => got.push(fb.mission_id);
-		const sources = sourcesOf([{ mission_feedback: feedbackJson("m") }]);
+		const sources = sourcesOf([feedbackMsg("m")]);
 		publishNewFeedbackMessages(sources, seen, publish);
 		publishNewFeedbackMessages(sources, seen, publish); // a re-render
 		expect(got).toEqual(["m"]);
@@ -99,23 +97,23 @@ describe("publishNewFeedbackMessages (freshness)", () => {
 		const seen = new WeakSet<object>();
 		const got: string[] = [];
 		const publish = (fb: { mission_id: string }) => got.push(fb.mission_id);
-		const a = { mission_feedback: feedbackJson("a") };
-		const b = { mission_feedback: feedbackJson("b") };
-		const c = { mission_feedback: feedbackJson("c") };
+		const a = feedbackMsg("a");
+		const b = feedbackMsg("b");
+		const c = feedbackMsg("c");
 		publishNewFeedbackMessages(sourcesOf([a, b]), seen, publish);
 		publishNewFeedbackMessages(sourcesOf([a, b, c]), seen, publish);
 		expect(got).toEqual(["a", "b", "c"]);
 	});
 
-	it("publishes only the tail of a bare-string buffer", () => {
+	it("ignores a value that is not a message", () => {
 		const seen = new WeakSet<object>();
 		const got: string[] = [];
 		const publish = (fb: { mission_id: string }) => got.push(fb.mission_id);
 		publishNewFeedbackMessages(
-			sourcesOf([feedbackJson("old"), feedbackJson("new")]),
+			sourcesOf(["text", 42, feedbackMsg("m")]),
 			seen,
 			publish,
 		);
-		expect(got).toEqual(["new"]);
+		expect(got).toEqual(["m"]);
 	});
 });

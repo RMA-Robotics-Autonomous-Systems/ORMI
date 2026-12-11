@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { MissionStatus } from "../types/c2-types";
 import {
 	type MissionFeedback,
-	type ProgramProgress,
+	type ProgramChain,
 	TaskState,
 } from "../types/mission-feedback";
 import { validateMissionConfig } from "../types/mission-config-validation";
@@ -263,7 +263,7 @@ describe("the step a mission config issue is about", () => {
 			"behavior",
 			"vehicles[1]",
 			"objective.geometries[1]",
-			"start.geometry",
+			"objective.line_of_sight",
 		]) {
 			expect(
 				configIssueTarget(
@@ -322,16 +322,20 @@ describe("the step a mission config issue is about", () => {
 });
 
 describe("where the C2 says a mission failed", () => {
-	function progress(stepId: string, state: ProgramProgress["state"]) {
+	function progress(
+		agents: string[],
+		stepId: string,
+		state: ProgramChain["state"],
+	): ProgramChain {
 		return {
 			chain: 0,
+			agents,
 			step_index: 0,
-			steps_total: 2,
 			step_id: stepId,
 			state,
 			steps: [],
 			done_steps: [],
-		} as ProgramProgress;
+		};
 	}
 
 	function feedback(extra: Partial<MissionFeedback>): MissionFeedback {
@@ -349,7 +353,7 @@ describe("where the C2 says a mission failed", () => {
 			feedbackFailureIssues(
 				feedback({
 					status: MissionStatus.STARTED,
-					program: { alpha: progress("nav", "FAILED") },
+					program: [progress(["alpha"], "nav", "FAILED")],
 				}),
 				CHAIN,
 			),
@@ -362,10 +366,10 @@ describe("where the C2 says a mission failed", () => {
 				issue: 24,
 				issue_code: "EDGE_LOST",
 				issue_message: "no edge feedback from alpha for 60 s",
-				program: {
-					alpha: progress("nav", "FAILED"),
-					bravo: progress("sweep", "RUNNING"),
-				},
+				program: [
+					progress(["alpha"], "nav", "FAILED"),
+					{ ...progress(["bravo"], "sweep", "RUNNING"), chain: 1 },
+				],
 			}),
 			CHAIN,
 		);
@@ -377,9 +381,35 @@ describe("where the C2 says a mission failed", () => {
 		expect(out[0]!.message).toBe("no edge feedback from alpha for 60 s.");
 	});
 
+	it("names every robot of a failed chain in one row", () => {
+		const out = feedbackFailureIssues(
+			feedback({
+				program: [progress(["alpha", "bravo"], "nav", "FAILED")],
+				tasks: [
+					{
+						vehicle_id: "bravo",
+						has_waypoints: true,
+						waypoints: [],
+						state: TaskState.ABORTED,
+					},
+				],
+			}),
+			CHAIN,
+		);
+		expect(out).toHaveLength(1);
+		expect(out[0]!.nodeId).toBe("nav");
+		expect(out[0]!.value).toMatchObject({
+			field: "Robots",
+			refs: [
+				{ kind: "agent", id: "alpha" },
+				{ kind: "agent", id: "bravo" },
+			],
+		});
+	});
+
 	it("does not select a step the graph no longer has", () => {
 		const out = feedbackFailureIssues(
-			feedback({ program: { alpha: progress("gone", "FAILED") } }),
+			feedback({ program: [progress(["alpha"], "gone", "FAILED")] }),
 			CHAIN,
 		);
 		expect(out[0]!.nodeId).toBeNull();
@@ -389,6 +419,7 @@ describe("where the C2 says a mission failed", () => {
 	it("ties an aborted task to the robot's step, or its agent node", () => {
 		const task = {
 			vehicle_id: "alpha",
+			has_waypoints: false,
 			waypoints: [],
 			state: TaskState.ABORTED,
 		};
@@ -400,7 +431,7 @@ describe("where the C2 says a mission failed", () => {
 			feedbackFailureIssues(
 				feedback({
 					tasks: [task],
-					program: { alpha: progress("sweep", "RUNNING") },
+					program: [progress(["alpha"], "sweep", "RUNNING")],
 				}),
 				CHAIN,
 			)[0]!.nodeId,

@@ -21,7 +21,7 @@ function wp(lng: number, lat: number, eta?: string | null): FeedbackWaypoint {
 
 /** Build a task from waypoints. */
 function task(vehicle_id: string, waypoints: FeedbackWaypoint[]): FeedbackTask {
-	return { vehicle_id, waypoints };
+	return { vehicle_id, has_waypoints: true, waypoints };
 }
 
 describe("vehicleColor", () => {

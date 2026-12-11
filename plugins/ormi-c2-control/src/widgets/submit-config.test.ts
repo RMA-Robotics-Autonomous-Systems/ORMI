@@ -49,11 +49,12 @@ describe("planSubmit", () => {
 	});
 
 	it("cleans the draft exactly as the editor's save path does", () => {
-		// JSON-Forms materializes `transit: {}`; the C2 crashes on a partial
-		// transit block, so the empty one must be pruned before submitting.
+		// JSON-Forms materializes `arrival_time: { earliest: "" }`; the C2
+		// crashes on a partial time block, so the empty one must be pruned
+		// before submitting. The retired `transit` block is dropped outright.
 		const withEmptyBlocks = draft({
-			transit: {},
-			start: undefined,
+			objective: { geometries: [], arrival_time: { earliest: "" } },
+			transit: { desired_vehicle_constraints: { max_speed: 2 } },
 		} as Partial<MissionDraft>);
 		const out = planSubmit({
 			missionId: "m1",
@@ -64,6 +65,7 @@ describe("planSubmit", () => {
 		expect(out.ok).toBe(true);
 		if (!out.ok) return;
 		expect("transit" in out.plan.config).toBe(false);
+		expect("arrival_time" in out.plan.config.objective).toBe(false);
 	});
 
 	it("produces a config whose signature matches the dirty-gate's", () => {
@@ -71,7 +73,9 @@ describe("planSubmit", () => {
 		// `lastSubmittedSig` and compares it against the DRAFT's signature. If
 		// cleaning were not idempotent the two would never agree and Submit would
 		// stay enabled forever after a submit.
-		const d = draft({ transit: {} } as Partial<MissionDraft>);
+		const d = draft({
+			objective: { geometries: [], arrival_time: {} },
+		} as Partial<MissionDraft>);
 		const out = planSubmit({
 			missionId: "m1",
 			draft: d,

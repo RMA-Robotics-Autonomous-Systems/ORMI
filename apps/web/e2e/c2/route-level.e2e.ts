@@ -226,6 +226,10 @@ test.describe("C2 map: the robot lines legend", () => {
 			fake.unhandled.map((r) => `${r.method} ${r.path}`),
 			"C2 requests the fake does not implement",
 		).toEqual([]);
+		expect(
+			fake.unauthorized.map((r) => `${r.method} ${r.path}`),
+			"C2 requests without the token",
+		).toEqual([]);
 		expect(refused, "requests to hosts outside the test").toEqual([]);
 	});
 });

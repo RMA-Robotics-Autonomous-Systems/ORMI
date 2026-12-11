@@ -12,8 +12,8 @@ export interface PlannerStateBadge {
 
 /**
  * Map a planner state to its operator-facing badge descriptor, or null when
- * there is nothing worth surfacing (the `initialized` pre-planning state and
- * unknown/absent states show no badge — the mission status already covers them).
+ * there is nothing worth surfacing (an absent state shows no badge: the mission
+ * status already covers it).
  *
  * The planner emits only the integer state (no error string), so a `failed`
  * badge carries a generic, actionable reason rather than a machine message.
@@ -43,7 +43,7 @@ export function plannerStateBadge(
 					"Check that the mission geometry is inside the map and reachable.",
 			};
 		default:
-			// `initialized` / unknown / absent → no badge.
+			// Absent → no badge.
 			return null;
 	}
 }

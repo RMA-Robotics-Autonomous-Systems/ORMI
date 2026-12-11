@@ -6,7 +6,7 @@ import {
 	formatCondition,
 	inspectedNodeId,
 	NO_CONDITION_LABEL,
-	agentPositions,
+	chainPositions,
 	programMarks,
 	resolveGraphDraftWrite,
 	shouldHandleGraphShortcut,
@@ -30,7 +30,7 @@ import {
 	type MissionGraphIssue,
 } from "./mission-graph";
 import { MissionBehavior } from "../types/c2-types";
-import { parseMissionFeedback } from "../types/mission-feedback";
+import { parseFeedbackDocument } from "../types/mission-feedback";
 
 /** A condition literal, so each case only states what it is about. */
 function condition(patch: Partial<GraphCondition>): GraphCondition {
@@ -883,7 +883,7 @@ describe("resolveGraphDraftWrite — an unauthored graph", () => {
 describe("the graph shows where each agent is while the mission runs", () => {
 	// The fog's own progress for the 2026-09-23 screenshot graph, 12 s in:
 	// Es sweeps, Ge waits at its 30 s gate.
-	const program = parseMissionFeedback(
+	const program = parseFeedbackDocument(
 		JSON.stringify({
 			mission_id: "m1",
 			status: 5,
@@ -949,14 +949,20 @@ describe("the graph shows where each agent is while the mission runs", () => {
 			},
 		}),
 	)?.program;
+	const es = program![0]!;
+	const ge = program![1]!;
 	const agentNodes = new Map([
 		["agent-es", ["es"]],
 		["agent-ge", ["ge"]],
 	]);
 
-	it("parses the fog's program progress", () => {
-		expect(program?.["agent-ge"]?.gate?.waited_s).toBe(12.4);
-		expect(program?.["agent-ge"]?.steps).toHaveLength(2);
+	it("parses the fog's program progress, one entry per chain", () => {
+		expect(program?.map((c) => c.agents)).toEqual([
+			["agent-es"],
+			["agent-ge"],
+		]);
+		expect(ge.gate?.waited_s).toBe(12.4);
+		expect(ge.steps).toHaveLength(2);
 	});
 
 	it("marks the running step, the gate countdown and the agents", () => {
@@ -982,15 +988,15 @@ describe("the graph shows where each agent is while the mission runs", () => {
 	});
 
 	it("marks finished steps and their gates done, and a failed step failed", () => {
-		const later = {
-			"agent-ge": {
-				...program!["agent-ge"]!,
+		const later = [
+			{
+				...ge,
 				step_index: 1,
 				state: "FAILED" as const,
 				gate: undefined,
 				done_steps: ["go-ge"],
 			},
-		};
+		];
 		const marks = programMarks(agentNodes, later);
 		expect(marks.get("go-ge")?.tone).toBe("done");
 		// Wait-1 was "any": it let go, but which input held is not known,
@@ -1002,10 +1008,10 @@ describe("the graph shows where each agent is while the mission runs", () => {
 	});
 
 	it("says which step a hold waits to be done, and leaves that step's own mark", () => {
-		const waiting = {
-			...program!,
-			"agent-ge": {
-				...program!["agent-ge"]!,
+		const waiting = [
+			es,
+			{
+				...ge,
 				step_index: 1,
 				state: "GATED" as const,
 				gate: {
@@ -1025,22 +1031,22 @@ describe("the graph shows where each agent is while the mission runs", () => {
 					],
 				},
 			},
-		};
+		];
 		// The step waited on is Es's: it stays marked as Es's running step.
 		expect(programMarks(agentNodes, waiting).get("go-es")?.text).toBe(
 			"running",
 		);
 		expect(
-			agentPositions(waiting, { "go-es": "Sweep field" })[1]?.gate,
+			chainPositions(waiting, { "go-es": "Sweep field" })[1]?.gate,
 		).toEqual(["waiting for Sweep field to be done"]);
 	});
 
 	it("shows an On contact node's contacts, and the contact being visited", () => {
-		const loop = {
-			"agent-ge": {
+		const loop = [
+			{
 				chain: 1,
+				agents: ["agent-ge"],
 				step_index: 0,
-				steps_total: 2,
 				step_id: "on",
 				state: "LISTENING" as const,
 				steps: [
@@ -1068,7 +1074,7 @@ describe("the graph shows where each agent is while the mission runs", () => {
 					source_done: false,
 				},
 			},
-		};
+		];
 		const marks = programMarks(agentNodes, loop);
 		expect(marks.get("on")).toEqual({
 			tone: "waiting",
@@ -1077,16 +1083,16 @@ describe("the graph shows where each agent is while the mission runs", () => {
 		expect(marks.get("visit")?.text).toBe("done");
 		expect(marks.get("ge")?.text).toBe("2 of 2 contacts taken · sweep on");
 
-		const visiting = {
-			"agent-ge": {
-				...loop["agent-ge"],
+		const visiting = [
+			{
+				...loop[0]!,
 				step_index: 1,
 				step_id: "visit",
 				state: "RUNNING" as const,
 				listening: undefined,
 				contact: { uid: "c3", lon: 4.39, lat: 50.84, node: "on" },
 			},
-		};
+		];
 		const now = programMarks(agentNodes, visiting);
 		expect(now.get("visit")?.text).toBe("running");
 		expect(now.get("on")?.text).toBe("visiting a contact");
@@ -1094,9 +1100,9 @@ describe("the graph shows where each agent is while the mission runs", () => {
 	});
 
 	it("counts a finding gate towards its threshold", () => {
-		const waiting = {
-			"agent-ge": {
-				...program!["agent-ge"]!,
+		const waiting = [
+			{
+				...ge,
 				step_index: 1,
 				state: "GATED" as const,
 				gate: {
@@ -1117,18 +1123,21 @@ describe("the graph shows where each agent is while the mission runs", () => {
 					],
 				},
 			},
-		};
+		];
 		expect(programMarks(agentNodes, waiting).get("late")?.text).toBe(
 			"waiting for 2 contacts (1 so far)",
 		);
 	});
 
 	it("lists where each agent is, for the mission feedback", () => {
-		const rows = agentPositions(program, {
+		const rows = chainPositions(program, {
 			"go-es": "Sweep field",
 			"go-ge": "Go to hold",
 		});
-		expect(rows.map((r) => r.agentId)).toEqual(["agent-es", "agent-ge"]);
+		expect(rows.map((r) => r.agentIds)).toEqual([
+			["agent-es"],
+			["agent-ge"],
+		]);
 		expect(rows[0]).toMatchObject({
 			stepId: "go-es",
 			tone: "running",
@@ -1142,8 +1151,8 @@ describe("the graph shows where each agent is while the mission runs", () => {
 			gate: ["waiting 12/30 s"],
 		});
 		// No graph loaded: the node id stands in for its caption.
-		expect(agentPositions(program)[0]?.text).toBe("go-es · running");
-		expect(agentPositions(undefined)).toEqual([]);
+		expect(chainPositions(program)[0]?.text).toBe("go-es · running");
+		expect(chainPositions(undefined)).toEqual([]);
 	});
 
 	it("draws nothing without progress, and nothing for nodes that are gone", () => {

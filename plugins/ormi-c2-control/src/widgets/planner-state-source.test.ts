@@ -3,11 +3,16 @@ import { describe, expect, it } from "bun:test";
 import { PlannerStateCode } from "../types/planner-state";
 import { latestPlannerState } from "./planner-state-source";
 
-/** A `std_msgs/String` message wrapping a planner-state JSON payload. */
-function plannerMsg(entries: { mission_id: string; state: number }[]): {
-	data: string;
-} {
-	return { data: JSON.stringify({ planners: entries }) };
+/** A `centralized_msgs/msg/PlannerStates` message as rosbridge delivers it. */
+function plannerMsg(
+	entries: { planner_id: string; state: number; plan_version?: number[] }[],
+): { planners: unknown[] } {
+	return {
+		planners: entries.map((e) => ({
+			plan_version: [],
+			...e,
+		})),
+	};
 }
 
 /** Build a size-1 buffered sources map from a list of buffer tails. */
@@ -27,37 +32,52 @@ describe("latestPlannerState", () => {
 		expect(latestPlannerState(sourcesOf([undefined]))).toEqual({});
 	});
 
-	it("parses the std_msgs/String planner-state message", () => {
+	it("parses the PlannerStates message", () => {
 		const sources = sourcesOf([
-			plannerMsg([{ mission_id: "m1", state: PlannerStateCode.FAILED }]),
+			plannerMsg([
+				{ planner_id: "m1:s1:1", state: PlannerStateCode.PLAN_FAILED },
+			]),
 		]);
-		expect(latestPlannerState(sources)).toEqual({ m1: "failed" });
+		expect(latestPlannerState(sources)).toEqual({
+			"m1:s1:1": { state: "failed", planVersion: null },
+		});
 	});
 
 	it("reads the LAST element of a multi-element buffer", () => {
 		const sources = sourcesOf([
 			plannerMsg([
-				{ mission_id: "m1", state: PlannerStateCode.PLANNING },
+				{ planner_id: "m1:s1:1", state: PlannerStateCode.NONE },
 			]),
-			plannerMsg([{ mission_id: "m1", state: PlannerStateCode.FAILED }]),
+			plannerMsg([
+				{
+					planner_id: "m1:s1:1",
+					state: PlannerStateCode.PLANNED,
+					plan_version: [1],
+				},
+			]),
 		]);
-		expect(latestPlannerState(sources)).toEqual({ m1: "failed" });
+		expect(latestPlannerState(sources)).toEqual({
+			"m1:s1:1": { state: "planned", planVersion: 1 },
+		});
 	});
 
-	it("keeps the last NON-EMPTY map — garbage never blanks a good map", () => {
+	it("keeps the last NON-EMPTY map: garbage never blanks a good map", () => {
 		const sources = sourcesOf(
 			[
 				plannerMsg([
-					{ mission_id: "ok", state: PlannerStateCode.PLANNED },
+					{ planner_id: "ok:s:1", state: PlannerStateCode.PLANNED },
 				]),
 			],
-			[{ data: "not-json" }],
+			[{ data: "not a PlannerStates" }],
 		);
-		expect(latestPlannerState(sources)).toEqual({ ok: "planned" });
+		expect(latestPlannerState(sources)).toEqual({
+			"ok:s:1": { state: "planned", planVersion: null },
+		});
 	});
 
 	it("returns an empty map when no source carries a parseable payload", () => {
-		const sources = sourcesOf([{ data: "garbage" }]);
-		expect(latestPlannerState(sources)).toEqual({});
+		expect(latestPlannerState(sourcesOf([{ data: "garbage" }]))).toEqual(
+			{},
+		);
 	});
 });

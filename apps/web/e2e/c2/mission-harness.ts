@@ -10,7 +10,8 @@ import { FakeC2, type FakeFeature, type Position } from "./fake-c2";
  */
 
 export const MAP_NAME = "e2e-site";
-export const MISSION_ID = "e2e-mission-0001";
+/** A UUID: the C2 refuses any other mission id. */
+export const MISSION_ID = "6f1c2a4e-0e2e-4c1a-9b7d-e2e000000001";
 export const MISSION_NAME = "Recon north";
 /** The site's centre (a field near Brussels). */
 export const SITE: Position = [4.396, 50.844];
@@ -131,11 +132,18 @@ export async function pressIn(target: Locator, key: string): Promise<void> {
 	await target.press(key);
 }
 
-/** Nothing reached a path the fake does not serve, nor left the machine. */
+/**
+ * Nothing reached a path the fake does not serve, went without the token, or
+ * left the machine.
+ */
 export function expectNoStrayRequests({ fake, refused }: Harness): void {
 	expect(
 		fake.unhandled.map((r) => `${r.method} ${r.path}`),
 		"C2 requests the fake does not implement",
+	).toEqual([]);
+	expect(
+		fake.unauthorized.map((r) => `${r.method} ${r.path}`),
+		"C2 requests without the token",
 	).toEqual([]);
 	expect(refused, "requests to hosts outside the test").toEqual([]);
 }

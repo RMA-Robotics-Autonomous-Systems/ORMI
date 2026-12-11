@@ -60,6 +60,7 @@ import {
 	Bot,
 	ChevronDown,
 	CircleHelp,
+	Copy,
 	GitBranch,
 	Hourglass,
 	Loader2,
@@ -94,6 +95,7 @@ import {
 
 import { c2DatasourceProperty } from "../datasource/datasource-select";
 import { C2Call } from "../datasource/remote-calls";
+import { storedDocumentOf } from "../datasource/response";
 import { type CatalogFeature } from "../state/c2-catalog-store";
 import { useAgents } from "../state/c2-agents-store";
 import { useMissionFeedbackExact } from "../state/mission-feedback-store";
@@ -122,11 +124,19 @@ import { subscribeGraphFocus } from "../state/graph-focus-store";
 import {
 	clearEditorSelection,
 	getEditorSelection,
+	requestReveal,
 	selectedIdsOf,
 	setEditorSelection,
 	useSelectedIds,
 } from "../state/editor-selection-store";
 import { useRelatedIds } from "./use-related-ids";
+import { relatedItems } from "./related-items";
+import { attachPressGestures, type MenuRequest } from "./press-gesture";
+import {
+	EditorContextMenu,
+	type EditorMenuItem,
+	type EditorMenuState,
+} from "./editor-context-menu";
 import { StepIssueList } from "./step-issue-list";
 import { type StepIssue, graphStepIssues } from "./step-issues";
 import { subscribeAssetFocus } from "../state/asset-focus-store";
@@ -144,7 +154,7 @@ import {
 } from "./undo-notice";
 import { UndoNoticeBar } from "./undo-notice-bar";
 import { useActiveMap, useSelectedMission } from "../state/selection-store";
-import { assetFeatureTypes, assetId } from "./mission-assets";
+import { assetFeatureTypes, assetId, assetsDocId } from "./mission-assets";
 import {
 	addNodeAfter,
 	applyDrop,
@@ -191,6 +201,7 @@ import {
 	emptyMissionGraph,
 	freshGraphId,
 	graphCompiles,
+	graphDocId,
 	normalizeCondition,
 	propagateAgents,
 	type ConditionOp,
@@ -1231,6 +1242,7 @@ function miniMapNodeColor(node: Node): string {
 /** The canvas + inspector, once the call definitions are resolved. */
 function MissionGraphEditorBody(props: {
 	missionsListDef: RemoteCallDefinition;
+	missionsGetDef: RemoteCallDefinition;
 	missionsSaveDef?: RemoteCallDefinition;
 	mapsListDef?: RemoteCallDefinition;
 	defaultMap?: string;
@@ -1250,6 +1262,9 @@ function MissionGraphEditorBody(props: {
 
 	const missionsList = useRemoteCall<Record<string, never>, unknown>(
 		props.missionsListDef,
+	);
+	const missionsGet = useRemoteCall<{ mission_id: string }, unknown>(
+		props.missionsGetDef,
 	);
 	const missionsSave = useRemoteCall<{ mission: unknown }, unknown>(
 		props.missionsSaveDef ?? props.missionsListDef,
@@ -1377,6 +1392,9 @@ function MissionGraphEditorBody(props: {
 	useEffect(
 		() =>
 			subscribeAssetFocus((request) => {
+				// "Show in list" / "Show on map" from a panel's menu moves
+				// only that view.
+				if (request.from) return;
 				const { missionId: shownId, graph: shownGraph } =
 					focusTarget.current;
 				if (!shownId || request.missionId !== shownId) return;
@@ -1399,6 +1417,7 @@ function MissionGraphEditorBody(props: {
 	const busy = pending !== null;
 
 	const { execute: executeMissionsList } = missionsList;
+	const { execute: executeMissionsGet } = missionsGet;
 	const { execute: executeMapsList } = mapsList;
 
 	/**
@@ -1425,8 +1444,8 @@ function MissionGraphEditorBody(props: {
 	 * leaves the stored document alone, and the canvas says what is there and
 	 * asks for a deliberate {@link startFreshGraph}.
 	 */
-	const adoptStoredGraph = useCallback((id: string, data: unknown) => {
-		const load = readStoredGraph(id, data);
+	const adoptStoredGraph = useCallback((id: string, document: unknown) => {
+		const load = readStoredGraph(document);
 		if (load.kind === "outdated") {
 			setOutdatedFor(id);
 			return;
@@ -1462,26 +1481,59 @@ function MissionGraphEditorBody(props: {
 		if (!needGraph && !needAssets) return;
 		let cancelled = false;
 		void (async () => {
-			const result = await executeMissionsList({});
+			// Each sibling is its own document (`GET /missions/:id`). A 404 is
+			// "none stored"; a failed read is reported and loads nothing, so
+			// no empty canvas stands in for a graph that may exist.
+			const [graphRead, assetsRead] = await Promise.all([
+				needGraph
+					? executeMissionsGet({
+							mission_id: graphDocId(missionId),
+						}).then(storedDocumentOf)
+					: null,
+				needAssets
+					? executeMissionsGet({
+							mission_id: assetsDocId(missionId),
+						}).then(storedDocumentOf)
+					: null,
+			]);
 			if (cancelled || !missionId) return;
-			if (!result.success) {
-				setError(
-					result.error ?? "Could not load missions from the C2.",
+			const failed =
+				graphRead?.kind === "failed"
+					? graphRead
+					: assetsRead?.kind === "failed"
+						? assetsRead
+						: null;
+			setError(
+				failed
+					? `Could not load the mission from the C2: ${failed.error}`
+					: null,
+			);
+			if (
+				graphRead &&
+				graphRead.kind !== "failed" &&
+				!hasMissionGraph(missionId)
+			)
+				adoptStoredGraph(
+					missionId,
+					graphRead.kind === "found" ? graphRead.document : null,
 				);
-				return;
-			}
-			setError(null);
-			if (needGraph && !hasMissionGraph(missionId))
-				adoptStoredGraph(missionId, result.data);
-			if (needAssets && !hasMissionAssets(missionId))
-				adoptStoredAssets(missionId, result.data, fallbackMap);
+			if (
+				assetsRead &&
+				assetsRead.kind !== "failed" &&
+				!hasMissionAssets(missionId)
+			)
+				adoptStoredAssets(
+					missionId,
+					assetsRead.kind === "found" ? assetsRead.document : null,
+					fallbackMap,
+				);
 		})();
 		return () => {
 			cancelled = true;
 		};
 		// A later map switch re-runs this and finds both slots: no refetch, and
 		// a placed mission is never moved.
-	}, [missionId, executeMissionsList, adoptStoredGraph, fallbackMap]);
+	}, [missionId, executeMissionsGet, adoptStoredGraph, fallbackMap]);
 
 	// ---- Resolve a map from the registry, only as a last resort ------------
 	//
@@ -2696,6 +2748,122 @@ function MissionGraphEditorBody(props: {
 		deleteItems(selectedNodeIds, selectedEdgeIds);
 	}, [deleteItems, selectedNodeIds, selectedEdgeIds]);
 
+	// ---- Context menu ------------------------------------------------------
+
+	/**
+	 * A node's menu, from a right-click or a long press (finger or pen) on
+	 * it: Duplicate, Delete, Deselect and Show on map. Each is also a key, a
+	 * toolbar button or a click elsewhere; the menu only gathers them where
+	 * a finger can reach them.
+	 */
+	const [nodeMenu, setNodeMenu] = useState<EditorMenuState | null>(null);
+	const nodeMenuAt = useCallback(
+		(request: MenuRequest): EditorMenuState | null => {
+			const nodeId = request.target
+				?.closest(".react-flow__node")
+				?.getAttribute("data-id");
+			if (!nodeId || !missionId || !graph) return null;
+			const node = graph.nodes.find((n) => n.id === nodeId);
+			if (!node) return null;
+			const items: EditorMenuItem[] = [];
+			if (!viewOnly) {
+				const clip = copySelection(graph, [nodeId]);
+				if (clip)
+					items.push({
+						id: "duplicate",
+						label: "Duplicate",
+						icon: <Copy />,
+						onSelect: () => {
+							let copies: string[] = [];
+							editMissionGraph(
+								missionId,
+								(current) => {
+									const result = pasteClip(current, clip);
+									copies = result.ids;
+									return result.graph;
+								},
+								{ label: "Duplicate" },
+							);
+							selectInGraph(missionId, copies, NO_SELECTION);
+						},
+					});
+				items.push({
+					id: "delete",
+					label: "Delete",
+					icon: <Trash2 />,
+					destructive: true,
+					onSelect: () => deleteItems([nodeId], NO_SELECTION),
+				});
+			}
+			if (selectedNodeIds.includes(nodeId))
+				items.push({
+					id: "deselect",
+					label: "Deselect",
+					icon: <X />,
+					onSelect: clearSelection,
+				});
+			const target = relatedItems(
+				{
+					items: [{ kind: "node", missionId, id: nodeId }],
+					owner: "graph",
+					group: false,
+				},
+				missionId,
+				graph,
+				new Set((missionAssets?.features ?? []).map(assetId)),
+				missionAssets?.map,
+			).find(
+				(item) => item.kind === "asset" || item.kind === "map-feature",
+			);
+			if (target)
+				items.push({
+					id: "show-on-map",
+					label: "Show on map",
+					icon: <MapPin />,
+					onSelect: () => requestReveal(target, "graph"),
+				});
+			if (items.length === 0) return null;
+			return {
+				clientX: request.clientX,
+				clientY: request.clientY,
+				scope: missionId,
+				title: node.label || "Node",
+				items,
+			};
+		},
+		[
+			missionId,
+			graph,
+			viewOnly,
+			selectedNodeIds,
+			deleteItems,
+			clearSelection,
+			missionAssets,
+		],
+	);
+	const nodeMenuAtRef = useRef(nodeMenuAt);
+	useEffect(() => {
+		nodeMenuAtRef.current = nodeMenuAt;
+	}, [nodeMenuAt]);
+	// The canvas is rendered only with a mission open and readable.
+	const canvasShown = missionId != null && graphLoad !== "outdated";
+	useEffect(() => {
+		const element = canvasBox.current;
+		if (!canvasShown || !element) return;
+		const presses = attachPressGestures(element, {
+			onMenu: (request) => {
+				const menu = nodeMenuAtRef.current(request);
+				if (menu) setNodeMenu(menu);
+			},
+			acceptsContextMenu: (request) =>
+				request.target?.closest(".react-flow__node") != null,
+		});
+		return presses.detach;
+	}, [canvasShown]);
+	// A menu about another mission's node does not outlive the switch.
+	const shownNodeMenu =
+		nodeMenu && nodeMenu.scope === missionId ? nodeMenu : null;
+
 	/**
 	 * The panel's keys, through the editor's one dispatcher
 	 * ({@link editorKeyAction}), and only when the key is this panel's
@@ -2814,6 +2982,8 @@ function MissionGraphEditorBody(props: {
 		return run("save", async () => {
 			const result = await saveMissionWithGraph(missionId, {
 				list: () => executeMissionsList({}),
+				get: (documentId) =>
+					executeMissionsGet({ mission_id: documentId }),
 				save: (doc) => missionsSave.execute({ mission: doc }),
 			});
 			if (!result.ok) {
@@ -2852,28 +3022,52 @@ function MissionGraphEditorBody(props: {
 		props.missionsSaveDef,
 		missionsSave,
 		executeMissionsList,
+		executeMissionsGet,
 		run,
 	]);
 
 	const reload = useCallback(() => {
 		if (!missionId) return;
 		return run("reload", async () => {
-			const result = await executeMissionsList({});
-			if (!result.success) {
+			// Unsaved asset edits (drawn on the map) are not thrown away by a
+			// graph reload.
+			const keepAssets = isMissionAssetsDirty(missionId);
+			const [graphRead, assetsRead] = await Promise.all([
+				executeMissionsGet({ mission_id: graphDocId(missionId) }).then(
+					storedDocumentOf,
+				),
+				keepAssets
+					? null
+					: executeMissionsGet({
+							mission_id: assetsDocId(missionId),
+						}).then(storedDocumentOf),
+			]);
+			const failed =
+				graphRead.kind === "failed"
+					? graphRead
+					: assetsRead?.kind === "failed"
+						? assetsRead
+						: null;
+			if (failed) {
 				setError(
-					result.error ?? "Could not load missions from the C2.",
+					`Could not load the mission from the C2: ${failed.error}`,
 				);
 				return;
 			}
 			setError(null);
 			setNotice(null);
-			adoptStoredGraph(missionId, result.data);
-			// Unsaved asset edits (drawn on the map) are not thrown away by a
-			// graph reload.
-			if (!isMissionAssetsDirty(missionId))
-				adoptStoredAssets(missionId, result.data, fallbackMap);
+			adoptStoredGraph(
+				missionId,
+				graphRead.kind === "found" ? graphRead.document : null,
+			);
+			if (assetsRead && !isMissionAssetsDirty(missionId))
+				adoptStoredAssets(
+					missionId,
+					assetsRead.kind === "found" ? assetsRead.document : null,
+					fallbackMap,
+				);
 		});
-	}, [missionId, executeMissionsList, adoptStoredGraph, fallbackMap, run]);
+	}, [missionId, executeMissionsGet, adoptStoredGraph, fallbackMap, run]);
 
 	if (!missionId) {
 		return (
@@ -3381,6 +3575,10 @@ function MissionGraphEditorBody(props: {
 							</div>
 						)}
 
+						<EditorContextMenu
+							menu={shownNodeMenu}
+							onClose={() => setNodeMenu(null)}
+						/>
 						{dropMenu && dropMenu.missionId === missionId && (
 							<div
 								role="menu"
@@ -4095,6 +4293,10 @@ const MissionGraphEditorWidget: React.FC<MissionGraphEditorProps> = (props) => {
 		() => findCall(calls, C2Call.MissionsList),
 		[calls],
 	);
+	const missionsGetDef = useMemo(
+		() => findCall(calls, C2Call.MissionsGet),
+		[calls],
+	);
 	const missionsSaveDef = useMemo(
 		() => findCall(calls, C2Call.MissionsSave),
 		[calls],
@@ -4104,7 +4306,7 @@ const MissionGraphEditorWidget: React.FC<MissionGraphEditorProps> = (props) => {
 		[calls],
 	);
 
-	if (!missionsListDef) {
+	if (!missionsListDef || !missionsGetDef) {
 		return (
 			<PanelEmptyState>
 				No C2 datasource. Add a C2 Control datasource.
@@ -4118,6 +4320,7 @@ const MissionGraphEditorWidget: React.FC<MissionGraphEditorProps> = (props) => {
 		<ReactFlowProvider>
 			<MissionGraphEditorBody
 				missionsListDef={missionsListDef}
+				missionsGetDef={missionsGetDef}
 				missionsSaveDef={missionsSaveDef}
 				mapsListDef={mapsListDef}
 				defaultMap={props.defaultMap}

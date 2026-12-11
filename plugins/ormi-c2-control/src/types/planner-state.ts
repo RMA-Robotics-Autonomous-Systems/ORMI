@@ -1,69 +1,63 @@
 /**
- * S — planner-state parser.
+ * Planner-state parser for `/multi_robot/planner/state`
+ * (`centralized_msgs/msg/PlannerStates`, published by the planner at 1 Hz).
  *
- * The C2 planner publishes its per-mission planning state on a single rosbridge
- * topic (`std_msgs/String`, default `/multi_robot/planner/state`). The String's
- * `data` field carries a JSON object:
- *
- * ```json
- * { "planners": [ { "mission_id": "<id>", "state": <int> }, ... ] }
+ * ```
+ * PlannerState[] planners
+ *   string     planner_id    # as in CreatePlanner
+ *   uint8      state         # NONE = 0, PLANNED = 1, PLAN_FAILED = 3
+ *   int32[<=1] plan_version  # empty while the planner has no plan
  * ```
  *
- * `state` is the planner's integer encoding (ground truth: the framework
- * `planner_node.py` `planner_states` map / `planning_timer_callback`):
- *  - 0 = initialized (mission accepted, not yet planning)
- *  - 1 = planning     (the planner is solving)
- *  - 2 = planned      (a plan was produced)
- *  - 3 = failed       (planning raised / produced no plan)
+ * A reader ignores any other `state` value (the message says so). The list is
+ * always complete, so a planner missing from it is gone.
  *
- * The topic carries state for ALL missions interleaved in each message, so we
- * parse the whole `planners` list into a per-mission map and let consumers read
- * only the mission they care about. The planner emits ONLY the integer state (no
- * error string), so a `failed` carries no machine-readable reason.
+ * A planner is one STEP of a mission, not the mission: the C2 creates one per
+ * step under the id `"<mission>:<step>:<n>"` and deletes it once the step's plan
+ * is accepted. {@link plannerBelongsToMission} and
+ * {@link missionPlannerState} fold a mission's planners into one state.
  */
 
-/** The planner's integer state encoding, normalized to a string union. */
-export type PlannerState = "initialized" | "planning" | "planned" | "failed";
+/**
+ * A planner's state, normalized to a string union.
+ *  - `planning`: accepted or being solved, no plan yet (`NONE`).
+ *  - `planned`: a plan is available (`PLANNED`).
+ *  - `failed`: the solve failed or gave no usable plan (`PLAN_FAILED`).
+ */
+export type PlannerState = "planning" | "planned" | "failed";
 
-/** The planner's raw integer encoding for each {@link PlannerState}. */
+/** The `centralized_msgs/msg/PlannerState` state constants. */
 export enum PlannerStateCode {
-	INITIALIZED = 0,
-	PLANNING = 1,
-	PLANNED = 2,
-	FAILED = 3,
+	NONE = 0,
+	PLANNED = 1,
+	PLAN_FAILED = 3,
 }
 
-/** mission_id → planner state. */
-export type PlannerStateMap = Record<string, PlannerState>;
-
-/** One entry in the published `planners` list. */
-interface RawPlannerEntry {
-	mission_id?: unknown;
-	state?: unknown;
+/** One planner, as parsed from the message. */
+export interface PlannerEntry {
+	/** The planner's state. */
+	state: PlannerState;
+	/** The version of the plan GetPlan would return now, or null when none. */
+	planVersion: number | null;
 }
 
-/** The shape wrapped in the `std_msgs/String` `data` field. */
-interface RawPlannerStatePayload {
-	planners?: RawPlannerEntry[];
-}
+/** planner_id → planner entry. */
+export type PlannerStateMap = Record<string, PlannerEntry>;
 
 /**
- * Map a planner integer state code to its {@link PlannerState} label, or null
- * when the code is unknown (the planner is the authority on the encoding and may
- * add codes — never crash on an out-of-range value).
+ * Map a `PlannerState.state` constant to its {@link PlannerState}, or null for
+ * any other value (ignored, per the message definition).
  *
- * @param code - The integer `state` from a planner entry.
- * @returns The normalized state, or null when unrecognized.
+ * @param code - The `state` field.
+ * @returns The normalized state, or null when undeclared.
  */
 export function plannerStateFromCode(code: number): PlannerState | null {
 	switch (code) {
-		case PlannerStateCode.INITIALIZED:
-			return "initialized";
-		case PlannerStateCode.PLANNING:
+		case PlannerStateCode.NONE:
 			return "planning";
 		case PlannerStateCode.PLANNED:
 			return "planned";
-		case PlannerStateCode.FAILED:
+		case PlannerStateCode.PLAN_FAILED:
 			return "failed";
 		default:
 			return null;
@@ -71,63 +65,115 @@ export function plannerStateFromCode(code: number): PlannerState | null {
 }
 
 /**
- * Parse a `/multi_robot/planner/state` payload into a per-mission state map.
+ * Parse a `centralized_msgs/msg/PlannerStates` message into a per-planner map.
  *
- * Tolerates:
- *  - the `std_msgs/String` wrapper (a JSON string in `data`),
- *  - an already-parsed object (e.g. a topic `property` pointing at the payload),
- *  - missing/garbage entries (skipped, never throw),
- *  - unknown integer state codes (entry skipped).
+ * Never throws: a missing or non-array `planners` gives an empty map, and an
+ * entry without a non-empty string `planner_id` or with an undeclared `state`
+ * is skipped. `plan_version` is a 0-or-1 element array; anything else reads as
+ * "no plan version".
  *
- * @param raw - The String message (`{ data: string }`), the parsed payload
- *   object, or the JSON string itself.
- * @returns A `mission_id → state` map (possibly empty); never null.
+ * @param raw - The message.
+ * @returns A `planner_id → entry` map (possibly empty).
  */
 export function parsePlannerState(raw: unknown): PlannerStateMap {
-	if (raw == null) return {};
-
-	let payload: RawPlannerStatePayload | null = null;
-	try {
-		if (typeof raw === "string") {
-			payload = JSON.parse(raw) as RawPlannerStatePayload;
-		} else if (typeof raw === "object") {
-			// `std_msgs/String` wrapper: the JSON sits in the `data` field.
-			const data = (raw as { data?: unknown }).data;
-			if (typeof data === "string") {
-				payload = JSON.parse(data) as RawPlannerStatePayload;
-			} else {
-				// Already-parsed payload object (topic `property` into the field).
-				payload = raw as RawPlannerStatePayload;
-			}
-		}
-	} catch {
-		return {};
-	}
-
-	if (!payload || !Array.isArray(payload.planners)) return {};
+	if (raw == null || typeof raw !== "object") return {};
+	const planners = (raw as { planners?: unknown }).planners;
+	if (!Array.isArray(planners)) return {};
 
 	const map: PlannerStateMap = {};
-	for (const entry of payload.planners) {
-		if (!entry || typeof entry.mission_id !== "string") continue;
-		if (typeof entry.state !== "number") continue;
-		const state = plannerStateFromCode(entry.state);
-		if (state == null) continue;
-		map[entry.mission_id] = state;
+	for (const entry of planners) {
+		if (entry == null || typeof entry !== "object") continue;
+		const { planner_id, state, plan_version } = entry as {
+			planner_id?: unknown;
+			state?: unknown;
+			plan_version?: unknown;
+		};
+		if (typeof planner_id !== "string" || planner_id === "") continue;
+		if (typeof state !== "number") continue;
+		const normalized = plannerStateFromCode(state);
+		if (normalized == null) continue;
+		const version =
+			Array.isArray(plan_version) &&
+			plan_version.length === 1 &&
+			Number.isInteger(plan_version[0])
+				? (plan_version[0] as number)
+				: null;
+		map[planner_id] = { state: normalized, planVersion: version };
 	}
 	return map;
 }
 
+/** A mission id: the canonical UUID layout, case-insensitive. */
+const MISSION_UUID =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * A stable content signature of a per-mission state map — identical maps yield
- * an identical string. Lets the store dedupe identical republishes (the topic
- * streams continuously) without churning consumers.
+ * The mission a planner plans for, read off its id: the part before the first
+ * `:` when that is a UUID (mission ids are UUIDs), else null. Null means the
+ * planner can belong to no mission, which is a broken naming convention rather
+ * than a quiet planner, and the store says so.
  *
- * @param map - The per-mission state map.
+ * Interim: MAF reads the mission off the id because neither CreatePlanner nor
+ * PlannerState carries it yet.
+ *
+ * @param plannerId - The `planner_id`.
+ * @returns The mission id, or null when the id names none.
+ */
+export function plannerMissionId(plannerId: string): string | null {
+	const head = plannerId.split(":", 1)[0] ?? "";
+	return MISSION_UUID.test(head) ? head.toLowerCase() : null;
+}
+
+/**
+ * Does a planner belong to a mission? The C2 names a step's planner
+ * `"<mission>:<step>:<n>"`; an id equal to the mission id is also accepted.
+ *
+ * @param plannerId - The `planner_id`.
+ * @param missionId - The mission id.
+ * @returns True when the planner plans a step of that mission.
+ */
+export function plannerBelongsToMission(
+	plannerId: string,
+	missionId: string,
+): boolean {
+	return plannerId === missionId || plannerId.startsWith(`${missionId}:`);
+}
+
+/**
+ * Fold a mission's planners into one state: `failed` when any of its planners
+ * failed, else `planning` when any is still solving, else `planned` when any
+ * has a plan, else null (no planner for that mission).
+ *
+ * @param map - The per-planner map.
+ * @param missionId - The mission id.
+ * @returns The mission's planner state, or null.
+ */
+export function missionPlannerState(
+	map: PlannerStateMap,
+	missionId: string,
+): PlannerState | null {
+	let planning = false;
+	let planned = false;
+	for (const [plannerId, entry] of Object.entries(map)) {
+		if (!plannerBelongsToMission(plannerId, missionId)) continue;
+		if (entry.state === "failed") return "failed";
+		if (entry.state === "planning") planning = true;
+		else planned = true;
+	}
+	if (planning) return "planning";
+	return planned ? "planned" : null;
+}
+
+/**
+ * A stable content signature of a per-planner map: identical maps yield an
+ * identical string. Lets the store dedupe identical republishes.
+ *
+ * @param map - The per-planner map.
  * @returns A stable signature string.
  */
 export function plannerStateSignature(map: PlannerStateMap): string {
-	return Object.keys(map)
-		.sort()
-		.map((id) => `${id}:${map[id]}`)
+	return Object.entries(map)
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		.map(([id, e]) => `${id}:${e.state}:${e.planVersion ?? ""}`)
 		.join("|");
 }

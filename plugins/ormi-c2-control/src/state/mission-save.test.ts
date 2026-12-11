@@ -123,6 +123,22 @@ function assets(type = "waypoint"): MissionAssets {
 	};
 }
 
+/**
+ * `c2.missions.get` as the transport hands it back: the stored sibling
+ * documents by exact id, a 404 (`{ found: false }`) for any other.
+ */
+function getFrom(
+	docs: Record<string, unknown>[] = [],
+): MissionSaveCalls["get"] {
+	return async (id) => {
+		const doc = docs.find((d) => d.mission_id === id);
+		return {
+			success: true,
+			data: doc ? { found: true, document: doc } : { found: false },
+		};
+	};
+}
+
 /** A fake mission store: what was written, in order. */
 function store(
 	overrides: Partial<{
@@ -134,6 +150,7 @@ function store(
 	const written: Record<string, unknown>[] = [];
 	const calls: MissionSaveCalls = {
 		list: async () => ({ success: true, data: [MISSION] }),
+		get: getFrom(),
 		save: async (doc) => {
 			const id = String(doc.mission_id);
 			const isGraph = id.endsWith(":graph");
@@ -255,6 +272,7 @@ describe("one Save mission", () => {
 		const { calls } = store();
 		const slowSave: MissionSaveCalls = {
 			list: calls.list,
+			get: calls.get,
 			save: async (doc) => {
 				if (doc.mission_id === "m-1") {
 					editMissionDraft("m-1", (d) => ({ ...d, name: "Bravo" }));
@@ -345,9 +363,10 @@ describe("one Save mission", () => {
 						graph_ref: "m-1:graph",
 						graph_compiles: true,
 					},
-					{ mission_id: "m-1:graph", graph: graph() },
 				],
 			}),
+			// The sibling is no longer in the list: read on its own.
+			get: getFrom([{ mission_id: "m-1:graph", graph: graph() }]),
 			save: async (doc) => {
 				written.push(doc);
 				return { success: true };
@@ -358,6 +377,44 @@ describe("one Save mission", () => {
 		expect(mission?.graph_compiles).toBe(false);
 		// The stored graph was only read, not rewritten.
 		expect(written.some((d) => d.mission_id === "m-1:graph")).toBe(false);
+	});
+
+	it("writes nothing when a sibling read fails, and names it", async () => {
+		// A failed read is not "no stored graph": loading an empty one for it
+		// would write over the stored graph.
+		setMissionAssets("m-1", assets(), true);
+		const { written } = store();
+		const result = await saveMissionWithGraph("m-1", {
+			list: async () => ({ success: true, data: [MISSION] }),
+			get: async () => ({ success: false, error: "HTTP 401: nope" }),
+			save: async (doc) => {
+				written.push(doc);
+				return { success: true };
+			},
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.stage).toBe("load");
+			expect(result.error).toContain("graph");
+			expect(result.error).toContain("HTTP 401: nope");
+			expect(result.error).toContain("Nothing was written");
+		}
+		expect(written).toEqual([]);
+	});
+
+	it("reads each unloaded sibling by its exact id", async () => {
+		setMissionGraph("m-1", graph());
+		const asked: string[] = [];
+		const { calls } = store();
+		await saveMissionWithGraph("m-1", {
+			...calls,
+			get: async (id) => {
+				asked.push(id);
+				return { success: true, data: { found: false } };
+			},
+		});
+		// The graph is loaded, so only the assets are read.
+		expect(asked).toEqual(["m-1:assets"]);
 	});
 
 	it("refuses assets that are on no map, and writes nothing", async () => {

@@ -4,7 +4,7 @@ import { MissionStatus } from "../types/c2-types";
 import {
 	FeedbackTask,
 	TaskState,
-	parseMissionFeedback,
+	parseFeedbackDocument,
 } from "../types/mission-feedback";
 import {
 	DISTANCE_WEIGHT,
@@ -38,7 +38,7 @@ function task(
 	extra: Record<string, unknown> = {},
 	stepDeg = 0.0001,
 ): FeedbackTask {
-	const fb = parseMissionFeedback({
+	const fb = parseFeedbackDocument({
 		mission_id: "m",
 		status: 5,
 		tasks: [
@@ -56,7 +56,7 @@ function task(
 }
 
 function mission(raw: Record<string, unknown>) {
-	return parseMissionFeedback({ mission_id: "m", tasks: [], ...raw })!;
+	return parseFeedbackDocument({ mission_id: "m", tasks: [], ...raw })!;
 }
 
 describe("overallProgress", () => {
@@ -241,7 +241,7 @@ describe("selectStations", () => {
 describe("layoutStations", () => {
 	it("spaces stations by path distance", () => {
 		// Legs of 1, 1 and 2 units.
-		const fb = parseMissionFeedback({
+		const fb = parseFeedbackDocument({
 			mission_id: "m",
 			status: 5,
 			tasks: [
@@ -269,7 +269,7 @@ describe("layoutStations", () => {
 	});
 
 	it("enforces the minimum gap and stays within the width", () => {
-		const fb = parseMissionFeedback({
+		const fb = parseFeedbackDocument({
 			mission_id: "m",
 			status: 5,
 			tasks: [
@@ -436,7 +436,12 @@ describe("clusterMarkers", () => {
 describe("sortLanes", () => {
 	it("puts driving robots first and finished ones last, stable", () => {
 		const t = (id: string, state?: number) =>
-			({ vehicle_id: id, state, waypoints: [] }) as FeedbackTask;
+			({
+				vehicle_id: id,
+				state,
+				has_waypoints: true,
+				waypoints: [],
+			}) as FeedbackTask;
 		const sorted = sortLanes([
 			t("done", TaskState.COMPLETED),
 			t("v1"),

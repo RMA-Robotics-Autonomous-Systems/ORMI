@@ -36,20 +36,21 @@ describe("buildC2RemoteCalls", () => {
 });
 
 describe("REST mapping (spec.build)", () => {
-	it("init: double-serializes mission_config and targets :5001", () => {
+	it("init: {action, mission_id, graph_ref, vehicles} on :5001, nothing else", () => {
 		const { url, init } = findC2CallSpec(C2Call.MissionInit)!.build(
 			settings,
 			{
-				mission_id: "m-1",
-				mission_config: { mission_id: "m-1", name: "x" },
+				mission_id: "3f2b8c1e-9a4d-4e7f-8b21-6c5d0e9a1b77",
+				vehicles: ["a1", "a2"],
 			},
 		);
 		expect(url).toBe("http://host:5001/mission_control");
-		const body = JSON.parse(String(init.body));
-		expect(body.action).toBe("initialize");
-		expect(body.mission_id).toBe("m-1");
-		expect(typeof body.mission_config).toBe("string"); // double-serialized
-		expect(JSON.parse(body.mission_config).name).toBe("x");
+		expect(JSON.parse(String(init.body))).toEqual({
+			action: "initialize",
+			mission_id: "3f2b8c1e-9a4d-4e7f-8b21-6c5d0e9a1b77",
+			graph_ref: "3f2b8c1e-9a4d-4e7f-8b21-6c5d0e9a1b77:graph",
+			vehicles: ["a1", "a2"],
+		});
 	});
 
 	it("approve: change_status with requested_state=APPROVE", () => {
@@ -85,13 +86,20 @@ describe("REST mapping (spec.build)", () => {
 		expect(body.mission_id).toBe("m-42");
 
 		const initSpec = findC2CallSpec(C2Call.MissionInit)!;
-		const request = { mission_id: " m-1 ", mission_config: { name: "x" } };
+		const request = {
+			mission_id: " 3f2b8c1e-9a4d-4e7f-8b21-6c5d0e9a1b77 ",
+			vehicles: ["a1"],
+		};
 		expect(initSpec.validate!(request)).toBeNull();
 		const initBody = JSON.parse(
 			String(initSpec.build(settings, request).init.body),
 		);
-		expect(initBody.mission_id).toBe("m-1");
-		expect(JSON.parse(initBody.mission_config).mission_id).toBe("m-1");
+		expect(initBody.mission_id).toBe(
+			"3f2b8c1e-9a4d-4e7f-8b21-6c5d0e9a1b77",
+		);
+		expect(initBody.graph_ref).toBe(
+			"3f2b8c1e-9a4d-4e7f-8b21-6c5d0e9a1b77:graph",
+		);
 	});
 
 	it("omits mission_id rather than sending an empty one", () => {

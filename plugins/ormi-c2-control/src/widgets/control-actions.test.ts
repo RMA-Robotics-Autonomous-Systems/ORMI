@@ -224,10 +224,10 @@ describe("missionConfigSignature (dirty detector)", () => {
 	});
 
 	it("ignores empty optional blocks (cleaned before signing)", () => {
-		const withEmptyTransit = makeDraft({
-			transit: {},
+		const withEmptyArrival = makeDraft({
+			objective: { ...makeDraft().objective, arrival_time: {} },
 		} as Partial<MissionDraft>);
-		expect(missionConfigSignature(withEmptyTransit)).toBe(
+		expect(missionConfigSignature(withEmptyArrival)).toBe(
 			missionConfigSignature(makeDraft()),
 		);
 	});

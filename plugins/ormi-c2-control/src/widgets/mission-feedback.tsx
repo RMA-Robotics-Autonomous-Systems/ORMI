@@ -87,7 +87,7 @@ import { useMissionGraph } from "../state/mission-graph-store";
 import { focusGraphNode } from "../state/graph-focus-store";
 import { StepIssueList } from "./step-issue-list";
 import { feedbackFailureIssues, isFailedStatus } from "./step-issues";
-import { agentPositions, type RunTone } from "./mission-graph-editor-helpers";
+import { chainPositions, type RunTone } from "./mission-graph-editor-helpers";
 
 /**
  * Mission Feedback widget: what is playing, when, and where along the
@@ -124,7 +124,8 @@ interface MissionFeedbackProps extends Record<string, unknown> {
 	title: string;
 	topic: SelectedTopic;
 	/**
-	 * OPTIONAL `/multi_robot/planner/state` topic (`std_msgs/String`). When set,
+	 * OPTIONAL `/multi_robot/planner/state` topic
+	 * (`centralized_msgs/msg/PlannerStates`). When set,
 	 * the header says when the planner is still planning or failed.
 	 */
 	plannerTopic?: SelectedTopic;
@@ -601,46 +602,55 @@ function GraphPositions(props: { fb: MissionFeedback; missionId: string }) {
 		return out;
 	}, [graph]);
 	const positions = useMemo(
-		() => agentPositions(props.fb.program, nodeLabels),
+		() => chainPositions(props.fb.program, nodeLabels),
 		[props.fb.program, nodeLabels],
 	);
 	if (positions.length === 0) return null;
 	return (
 		<section className="flex flex-col gap-1.5 min-w-0">
 			<SectionTitle>In the graph</SectionTitle>
-			{positions.map((p) => (
-				<button
-					key={p.agentId}
-					type="button"
-					className="flex items-start gap-2 min-w-0 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-muted disabled:hover:bg-transparent disabled:cursor-default outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-					title={p.stepId ? "Show in graph editor" : "Not on a node"}
-					aria-label={`${agentNames[p.agentId] ?? p.agentId}: ${p.text}`}
-					disabled={!p.stepId}
-					onClick={() =>
-						p.stepId && focusGraphNode(props.missionId, p.stepId)
-					}
-				>
-					<span
-						className={`mt-1.5 size-2 shrink-0 rounded-full ${POSITION_DOT[p.tone]}`}
-					/>
-					<span className="flex flex-col min-w-0">
-						<span className="text-xs font-medium truncate">
-							{agentNames[p.agentId] ?? p.agentId.slice(0, 8)}
-						</span>
-						<span className="text-xs text-muted-foreground truncate">
-							{p.text}
-						</span>
-						{p.gate.map((line, i) => (
-							<span
-								key={i}
-								className="text-[11px] text-warning-text truncate"
-							>
-								{line}
+			{positions.map((p) => {
+				const robots =
+					p.agentIds
+						.map((id) => agentNames[id] ?? id.slice(0, 8))
+						.join(", ") || "No robot";
+				return (
+					<button
+						key={p.chain}
+						type="button"
+						className="flex items-start gap-2 min-w-0 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-muted disabled:hover:bg-transparent disabled:cursor-default outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						title={
+							p.stepId ? "Show in graph editor" : "Not on a node"
+						}
+						aria-label={`${robots}: ${p.text}`}
+						disabled={!p.stepId}
+						onClick={() =>
+							p.stepId &&
+							focusGraphNode(props.missionId, p.stepId)
+						}
+					>
+						<span
+							className={`mt-1.5 size-2 shrink-0 rounded-full ${POSITION_DOT[p.tone]}`}
+						/>
+						<span className="flex flex-col min-w-0">
+							<span className="text-xs font-medium truncate">
+								{robots}
 							</span>
-						))}
-					</span>
-				</button>
-			))}
+							<span className="text-xs text-muted-foreground truncate">
+								{p.text}
+							</span>
+							{p.gate.map((line, i) => (
+								<span
+									key={i}
+									className="text-[11px] text-warning-text truncate"
+								>
+									{line}
+								</span>
+							))}
+						</span>
+					</button>
+				);
+			})}
 		</section>
 	);
 }
@@ -860,7 +870,7 @@ export function MissionFeedbackDefinition(): WidgetDefinition<MissionFeedbackPro
 					options: {
 						dataRequirements: {
 							accepts: [],
-							acceptsRaw: ["std_msgs/msg/String"],
+							acceptsRaw: ["centralized_msgs/msg/PlannerStates"],
 						},
 						role: "secondary",
 					},

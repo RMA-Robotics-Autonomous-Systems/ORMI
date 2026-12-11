@@ -1,13 +1,11 @@
 "use client";
 
-import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Crosshair, X } from "lucide-react";
 import { useMemo } from "react";
 
 import { getAgentName } from "../state/c2-agents-store";
 import { useMissionGraph } from "../state/mission-graph-store";
-import { essenceLabel, isSimulatedEssence } from "./findings";
 import {
 	contactFacts,
 	contactName,
@@ -68,15 +66,6 @@ export function ContactDetails(props: {
 		<div className="flex flex-col gap-1.5 text-xs">
 			<div className="flex items-center gap-1.5">
 				<span className="font-medium">{contactName(contact)}</span>
-				{isSimulatedEssence(contact.essence) && (
-					<Badge
-						variant="outline"
-						className="border-info text-info"
-						title="Not a confirmed real finding"
-					>
-						{essenceLabel(contact.essence)}
-					</Badge>
-				)}
 				<span className="ml-auto" />
 				{onShow && (
 					<Button

@@ -19,7 +19,11 @@
 import { MissionStatus } from "../types/c2-types";
 import type { MissionConfigIssue } from "../types/mission-config-validation";
 import { describeFeedbackIssue } from "../types/issue-labels";
-import { type MissionFeedback, TaskState } from "../types/mission-feedback";
+import {
+	type MissionFeedback,
+	TaskState,
+	programChainOf,
+} from "../types/mission-feedback";
 import { humanizeMissionIssues } from "./mission-config-words";
 import {
 	actionTargets,
@@ -264,8 +268,9 @@ export function isFailedStatus(status: MissionStatus): boolean {
  *
  * What the feedback can carry, and what each becomes:
  *
- * - `program[agent].state === "FAILED"`: that agent's current step failed.
- *   The one per-step fact; tied to `step_id`'s node.
+ * - a `program` chain whose state is `"FAILED"`: its current step failed.
+ *   The one per-step fact; tied to `step_id`'s node, naming the chain's
+ *   robots.
  * - `tasks[i].state === ABORTED`: that robot's task was aborted. Tied to its
  *   current step when the program names one, else to its agent node.
  * - `issue_conflicts`: a robot held by another mission. Tied to its agent node.
@@ -297,19 +302,22 @@ export function feedbackFailureIssues(
 		Boolean(id && graph?.nodes.some((node) => node.id === id));
 	const out: StepIssue[] = [];
 	const named = new Set<string>();
-	const robot = (agentId: string, problem: string): GraphIssueValue => ({
-		field: "Robot",
-		refs: [{ kind: "agent", id: agentId }],
+	const robot = (
+		agentIds: readonly string[],
+		problem: string,
+	): GraphIssueValue => ({
+		field: agentIds.length === 1 ? "Robot" : "Robots",
+		refs: agentIds.map((id) => ({ kind: "agent" as const, id })),
 		problem,
 	});
 
-	for (const [agentId, progress] of Object.entries(fb.program ?? {})) {
-		if (progress.state !== "FAILED") continue;
-		named.add(agentId);
+	for (const chain of fb.program ?? []) {
+		if (chain.state !== "FAILED") continue;
+		for (const agentId of chain.agents) named.add(agentId);
 		out.push({
 			severity: "error",
-			nodeId: has(progress.step_id) ? progress.step_id : null,
-			value: robot(agentId, "failed at this step"),
+			nodeId: has(chain.step_id) ? chain.step_id : null,
+			value: robot(chain.agents, "failed at this step"),
 			message: reported,
 		});
 	}
@@ -317,13 +325,13 @@ export function feedbackFailureIssues(
 		if (task.state !== TaskState.ABORTED || !task.vehicle_id) continue;
 		if (named.has(task.vehicle_id)) continue;
 		named.add(task.vehicle_id);
-		const step = fb.program?.[task.vehicle_id]?.step_id;
+		const step = programChainOf(fb.program, task.vehicle_id)?.step_id;
 		out.push({
 			severity: "error",
 			nodeId: has(step)
 				? step!
 				: (agentNode(graph, task.vehicle_id)?.id ?? null),
-			value: robot(task.vehicle_id, "task aborted"),
+			value: robot([task.vehicle_id], "task aborted"),
 			message: reported,
 		});
 	}
@@ -333,7 +341,7 @@ export function feedbackFailureIssues(
 		out.push({
 			severity: "error",
 			nodeId: agentNode(graph, conflict.vehicle_id)?.id ?? null,
-			value: robot(conflict.vehicle_id, "in use by another mission"),
+			value: robot([conflict.vehicle_id], "in use by another mission"),
 			message: reported,
 		});
 	}

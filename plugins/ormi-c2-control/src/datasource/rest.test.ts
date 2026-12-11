@@ -143,7 +143,7 @@ describe("executeC2Call — auth token", () => {
 		expect(headers["Content-Type"]).toBe("application/json");
 	});
 
-	it("never sends the token on a :5000 GET", async () => {
+	it("sends the token on a :5000 GET too (reads are closed since MAF #168)", async () => {
 		const calls = stubFetch(200, "[]");
 		await executeC2Call(
 			{ ...settings, missionControlToken: "s3cret" },
@@ -151,7 +151,8 @@ describe("executeC2Call — auth token", () => {
 			{},
 		).result;
 		const headers = calls[0]!.init.headers as Record<string, string>;
-		expect(headers.Authorization).toBeUndefined();
+		expect(headers.Authorization).toBe("Bearer s3cret");
+		expect(headers["X-C2-Token"]).toBe("s3cret");
 		expect(calls[0]!.url.startsWith("http://c2:5000")).toBe(true);
 	});
 
@@ -171,8 +172,8 @@ describe("executeC2Call — both backend generations", () => {
 	it("succeeds on the old backend's plain-text 200 success", async () => {
 		stubFetch(200, "Mission initialized successfully!");
 		const result = await executeC2Call(settings, def(C2Call.MissionInit), {
-			mission_id: "m1",
-			mission_config: {},
+			mission_id: "3f2b8c1e-9a4d-4e7f-8b21-6c5d0e9a1b77",
+			vehicles: ["rover-1"],
 		}).result;
 		expect(result.success).toBe(true);
 	});

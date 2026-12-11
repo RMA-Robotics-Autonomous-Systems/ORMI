@@ -1,4 +1,9 @@
-import { MissionBehavior, MissionConfig } from "../types/c2-types";
+import {
+	MissionBehavior,
+	MissionConfig,
+	withoutRetiredMissionFields,
+} from "../types/c2-types";
+import { randomUuid } from "../types/uuid";
 import {
 	buildGraphDocument,
 	graphDocId,
@@ -87,7 +92,7 @@ export function normalizeMissions(data: unknown): MissionRow[] {
  * editor). It carries
  * only what `c2.missions.save` needs to store a definition: a fresh id, a name,
  * a behavior, and an empty objective/vehicle allocation. The operator fills in
- * geometries/vehicles/constraints later on the mission map.
+ * geometries and vehicles later in the graph editor and on the mission map.
  *
  * @param name - The new mission's display name.
  * @param behavior - The mission behavior (defaults to NAVIGATE).
@@ -111,7 +116,8 @@ export function newMissionStub(
 /**
  * Produce a copy of an existing stored mission under a fresh id and name, for
  * the "duplicate" action. Preserves all other fields so the copy is a faithful
- * clone the operator can then edit.
+ * clone the operator can then edit, except the retired keys nothing reads
+ * (`RETIRED_MISSION_KEYS`), which the copy does not carry.
  *
  * @param source - The raw stored mission object to clone.
  * @param newName - The duplicate's display name.
@@ -121,7 +127,7 @@ export function duplicateMission(
 	source: Record<string, unknown>,
 	newName: string,
 ): Record<string, unknown> {
-	const { _id: _omitMongoId, ...rest } = source;
+	const { _id: _omitMongoId, ...rest } = withoutRetiredMissionFields(source);
 	void _omitMongoId; // drop Mongo's own _id so the copy is inserted fresh
 	return {
 		...rest,
@@ -205,15 +211,11 @@ export function duplicateMissionDocuments(
 }
 
 /**
- * Generate a mission id. Uses the browser-native UUID generator (widgets run
- * client-side); falls back to a timestamp-based id in the unlikely absence of
- * `crypto.randomUUID` (older runtimes / SSR).
+ * Generate a mission id: always a v4 UUID ({@link randomUuid}). The C2
+ * database server refuses any other stored mission id, so the old
+ * `mission-<timestamp>` fallback (taken whenever `crypto.randomUUID` was
+ * missing, as on a dashboard served over plain HTTP) is gone.
  */
 export function generateMissionId(): string {
-	const c =
-		typeof globalThis !== "undefined"
-			? (globalThis.crypto as Crypto | undefined)
-			: undefined;
-	if (c && typeof c.randomUUID === "function") return c.randomUUID();
-	return `mission-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+	return randomUuid();
 }

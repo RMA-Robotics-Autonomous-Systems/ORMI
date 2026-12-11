@@ -715,13 +715,14 @@ function ControlPanelBody(props: {
 	const deleteDef = findCall(props.calls, C2Call.MissionDelete);
 	const listDef = findCall(props.calls, C2Call.MissionsList);
 	const saveDef = findCall(props.calls, C2Call.MissionsSave);
+	const getDef = findCall(props.calls, C2Call.MissionsGet);
 
 	// `useRemoteCall` requires a definition; `initDef` is always present (the host
 	// gates the whole panel on it), so it doubles as the fallback for any command
 	// that is momentarily unavailable. Buttons are disabled when the real
 	// definition is missing, so that fallback never actually fires.
 	const init = useRemoteCall<
-		{ mission_id: string; mission_config: unknown },
+		{ mission_id: string; vehicles: string[] },
 		unknown
 	>(initDef);
 	const approve = useRemoteCall(approveDef ?? initDef);
@@ -731,6 +732,9 @@ function ControlPanelBody(props: {
 	const del = useRemoteCall(deleteDef ?? initDef);
 	const list = useRemoteCall<Record<string, never>, unknown>(
 		listDef ?? initDef,
+	);
+	const get = useRemoteCall<{ mission_id: string }, unknown>(
+		getDef ?? initDef,
 	);
 	const save = useRemoteCall<{ mission: unknown }, unknown>(
 		saveDef ?? initDef,
@@ -947,7 +951,7 @@ function ControlPanelBody(props: {
 		// one would run something other than what was submitted.
 		let savedNow = false;
 		if (hasUnsavedWork(activeMissionId)) {
-			if (!saveDef || !listDef) {
+			if (!saveDef || !listDef || !getDef) {
 				setErrorNote({
 					missionId: activeMissionId,
 					text: "Saving is not available on this datasource. Nothing was saved or submitted.",
@@ -956,6 +960,7 @@ function ControlPanelBody(props: {
 			}
 			const saved = await saveMissionWithGraph(activeMissionId, {
 				list: () => list.execute({}),
+				get: (documentId) => get.execute({ mission_id: documentId }),
 				save: (doc) => save.execute({ mission: doc }),
 			});
 			if (!saved.ok) {
@@ -1053,9 +1058,13 @@ function ControlPanelBody(props: {
 			return;
 		}
 
+		// `initialize` carries the mission's vehicles only: the planner reads
+		// the graph from C2DB by `graph_ref`, which the save above wrote.
 		const result = await init.execute({
 			mission_id: activeMissionId,
-			mission_config: plan.config,
+			vehicles: Array.isArray(plan.config.vehicles)
+				? plan.config.vehicles
+				: [],
 		});
 		if (!result.success) {
 			setErrorNote({
@@ -1150,7 +1159,7 @@ function ControlPanelBody(props: {
 			setErrorNote(null);
 			setMessageNote(null);
 			setIssuesNote(null);
-			if (!saveDef || !listDef) {
+			if (!saveDef || !listDef || !getDef) {
 				setErrorNote({
 					missionId: activeMissionId,
 					text: "Saving is not available on this datasource. Nothing was saved or submitted.",

@@ -56,6 +56,12 @@ export const C2ErrorCode = {
 	InvalidMissionId: "INVALID_MISSION_ID",
 	MissionIdMismatch: "MISSION_ID_MISMATCH",
 	InvalidMissionConfig: "INVALID_MISSION_CONFIG",
+	/**
+	 * 400 — the request carries a field the endpoint does not accept. Since
+	 * MAF #168 `initialize` takes exactly `action`, `mission_id`, `graph_ref`
+	 * and `vehicles`; anything else (`mission_config`, `behavior`, …) is this.
+	 */
+	UnknownField: "UNKNOWN_FIELD",
 	// :5001 — 401 / 409 / 500 / 503
 	Unauthorized: "UNAUTHORIZED",
 	/** 409 — the C2 had no mission to act on. Was a FALSE 200 before. */
@@ -74,6 +80,10 @@ export const C2ErrorCode = {
 	// :5000
 	MissionNotFound: "MISSION_NOT_FOUND",
 	InvalidBody: "INVALID_BODY",
+	/** 409 — a map already holds a feature with this `feature_id`. */
+	DuplicateFeatureId: "DUPLICATE_FEATURE_ID",
+	/** 409 — a new map's name maps to a collection that already exists. */
+	MapCollectionExists: "MAP_COLLECTION_EXISTS",
 } as const;
 
 /** One of the {@link C2ErrorCode} values. */
@@ -216,6 +226,41 @@ export function extractErrorCode(data: unknown): string | null {
 	return null;
 }
 
+/** A non-empty trimmed string field of `value`, or null. */
+function stringField(value: unknown, key: string): string | null {
+	if (!isJsonObject(value)) return null;
+	const raw = value[key];
+	return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+/**
+ * A detail field of a C2 error body: read at the top level, then under the
+ * nested `error` object and its `details`, since the backends place extra
+ * fields differently.
+ */
+function errorDetail(data: unknown, key: string): string | null {
+	if (!isJsonObject(data)) return null;
+	const nested = isJsonObject(data.error) ? data.error : null;
+	return (
+		stringField(data, key) ??
+		stringField(nested, key) ??
+		stringField(nested?.details, key) ??
+		stringField(data.details, key)
+	);
+}
+
+/**
+ * The `feature_id` a map-feature request names: the path's `featureId`
+ * (update), else the feature's own `properties.feature_id` (add).
+ */
+function requestFeatureId(request: Record<string, unknown> | undefined) {
+	const direct = stringField(request, "featureId");
+	if (direct) return direct;
+	const feature = request?.feature;
+	const props = isJsonObject(feature) ? feature.properties : null;
+	return stringField(props, "feature_id");
+}
+
 /**
  * Rewrite an auth or availability failure into text an operator can act on.
  *
@@ -228,8 +273,10 @@ export function extractErrorCode(data: unknown): string | null {
  * @param status - The HTTP status.
  * @param code - The stable error code, when the body carried one.
  * @param message - The server's human message.
- * @param data - The parsed body (optional; only `VEHICLE_BUSY` reads it, for
- *   its `conflicts`).
+ * @param data - The parsed body (optional; `VEHICLE_BUSY` reads its
+ *   `conflicts`, the 409s and `UNKNOWN_FIELD` the name they carry).
+ * @param request - The request payload (optional; names the map or feature a
+ *   409 is about when the body does not).
  * @returns The operator-facing text.
  */
 export function friendlyC2Error(
@@ -237,6 +284,7 @@ export function friendlyC2Error(
 	code: string | null,
 	message: string,
 	data?: unknown,
+	request?: Record<string, unknown>,
 ): string {
 	// Branch on the CODE: a bare 503 (a proxy, a restarting container) is not
 	// evidence of a missing token and must not be reported as one.
@@ -247,7 +295,7 @@ export function friendlyC2Error(
 		return "The C2 refuses all writes: it has no API token configured. Set one on the C2 server.";
 	}
 	if (code === C2ErrorCode.Unauthorized || status === 401) {
-		return "The C2 refused the auth token. Check the Mission Control auth token in the C2 Control datasource.";
+		return "The C2 refused the auth token. Check the C2 auth token in the C2 Control datasource.";
 	}
 	if (code === C2ErrorCode.NoTargetMission) {
 		// The defect this replaces: a false 200 "status change requested".
@@ -260,7 +308,28 @@ export function friendlyC2Error(
 		return formatVehicleBusy(extractC2Conflicts(data)) ?? message;
 	}
 	if (code === C2ErrorCode.InvalidBody) {
-		return `The C2 rejected the request: a key starts with "$" or contains ".". Remove it from the mission config.`;
+		return `The C2 rejected the request: a key starts with "$" or contains ".". Remove it and retry.`;
+	}
+	if (code === C2ErrorCode.DuplicateFeatureId) {
+		const featureId =
+			errorDetail(data, "feature_id") ?? requestFeatureId(request);
+		const map = errorDetail(data, "map") ?? stringField(request, "name");
+		const where = map ? `Map "${map}"` : "This map";
+		return featureId
+			? `Not saved. ${where} already has a feature with id "${featureId}".`
+			: `Not saved. ${where} already has a feature with this id.`;
+	}
+	if (code === C2ErrorCode.MapCollectionExists) {
+		const name = stringField(request, "name") ?? errorDetail(data, "name");
+		return name
+			? `Map "${name}" was not created: its name matches an existing map. Choose another name.`
+			: "The map was not created: its name matches an existing map. Choose another name.";
+	}
+	if (code === C2ErrorCode.UnknownField) {
+		const field = errorDetail(data, "field");
+		return field
+			? `The C2 refused the field "${field}". The ORMI and C2 versions do not match.`
+			: `The C2 refused a field of the request (${message}). The ORMI and C2 versions do not match.`;
 	}
 	return message;
 }
@@ -376,6 +445,8 @@ export interface C2ResponseOutcome {
  * @param text - The raw response body text.
  * @param data - The parsed body (`JSON.parse(text)`, else `text`, else null).
  * @param scope - The call's surface; `command` enables rule 4. Omitted → `db`.
+ * @param request - The request payload, used only to name the map or feature
+ *   a 409 is about.
  * @returns Whether the call succeeded, plus the message when it did not.
  */
 export function interpretC2Response(
@@ -384,6 +455,7 @@ export function interpretC2Response(
 	text: string,
 	data: unknown,
 	scope: C2CallScope = "db",
+	request?: Record<string, unknown>,
 ): C2ResponseOutcome {
 	const httpOk = status >= 200 && status < 300;
 	const code = extractErrorCode(data);
@@ -395,7 +467,7 @@ export function interpretC2Response(
 			clean(text) ??
 			clean(statusText) ??
 			"request failed";
-		const friendly = friendlyC2Error(status, code, message, data);
+		const friendly = friendlyC2Error(status, code, message, data, request);
 		const conflicts = extractC2Conflicts(data);
 		return {
 			success: false,
@@ -415,7 +487,7 @@ export function interpretC2Response(
 		const conflicts = extractC2Conflicts(data);
 		return {
 			success: false,
-			error: friendlyC2Error(status, code, message, data),
+			error: friendlyC2Error(status, code, message, data, request),
 			code,
 			...(conflicts.length > 0 ? { conflicts } : {}),
 		};
@@ -468,4 +540,102 @@ export function c2ResultConflicts(result: {
 }): C2VehicleConflict[] {
 	if (result.success) return [];
 	return extractC2Conflicts(result.data);
+}
+
+// ============================================================================
+// Single-document reads (`GET /missions/:mission_id`)
+// ============================================================================
+
+/**
+ * What a single-document read hands back as its `data` on success: the
+ * document, or the fact that the C2 holds none under that id.
+ */
+export type C2DocumentRead =
+	{ found: true; document: Record<string, unknown> } | { found: false };
+
+/**
+ * Turn the answer to a single-document read into a call outcome.
+ *
+ * A `404` carrying the code `MISSION_NOT_FOUND` means "no such document"
+ * and is a SUCCESS (`{ found: false }`): the caller decides what a missing
+ * document means, and it must never be confused with a failed read. Any other
+ * `404` (an HTML "Cannot GET" from a C2 that predates the route, a proxy page,
+ * another code) is a failure: reading it as "missing" would show an empty
+ * graph over a stored one. A `200` must be one JSON document whose
+ * `mission_id` is the one asked for.
+ *
+ * @param status - The HTTP status.
+ * @param data - The parsed body.
+ * @param outcome - {@link interpretC2Response}'s verdict on the same answer.
+ * @param requestedId - The `mission_id` the read asked for.
+ * @returns The outcome to report, with `data` set on success.
+ */
+export function interpretDocumentRead(
+	status: number,
+	data: unknown,
+	outcome: C2ResponseOutcome,
+	requestedId: string,
+): { success: true; data: C2DocumentRead } | { success: false; error: string } {
+	if (
+		status === 404 &&
+		extractErrorCode(data) === C2ErrorCode.MissionNotFound
+	) {
+		return { success: true, data: { found: false } };
+	}
+	if (!outcome.success) {
+		return {
+			success: false,
+			error: outcome.error ?? "the request failed",
+		};
+	}
+	if (!isJsonObject(data)) {
+		return {
+			success: false,
+			error: `The C2 returned no readable document for "${requestedId}".`,
+		};
+	}
+	if (data.mission_id !== requestedId) {
+		return {
+			success: false,
+			error: `The C2 returned "${String(data.mission_id)}" for "${requestedId}".`,
+		};
+	}
+	return { success: true, data: { found: true, document: data } };
+}
+
+/**
+ * A stored document as a caller sees it. A discriminated union, not "the
+ * document or null": a missing document and a read that failed need different
+ * answers (an empty canvas versus an error), and a consumer must not be able to
+ * reach the document without narrowing.
+ */
+export type StoredDocument =
+	| { kind: "found"; document: Record<string, unknown> }
+	| { kind: "missing" }
+	| { kind: "failed"; error: string };
+
+/**
+ * Read the result of a `c2.missions.get` call.
+ *
+ * @param result - The remote-call result.
+ * @returns The document, `missing`, or the error.
+ */
+export function storedDocumentOf(result: {
+	success: boolean;
+	data?: unknown;
+	error?: string;
+}): StoredDocument {
+	if (!result.success) {
+		return { kind: "failed", error: result.error ?? "the request failed" };
+	}
+	const read = result.data;
+	if (
+		isJsonObject(read) &&
+		read.found === true &&
+		isJsonObject(read.document)
+	) {
+		return { kind: "found", document: read.document };
+	}
+	if (isJsonObject(read) && read.found === false) return { kind: "missing" };
+	return { kind: "failed", error: "The C2 returned an unreadable answer." };
 }

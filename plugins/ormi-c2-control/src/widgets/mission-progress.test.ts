@@ -5,7 +5,7 @@ import {
 	FeedbackTask,
 	MissionFeedback,
 	TaskState,
-	parseMissionFeedback,
+	parseFeedbackDocument,
 } from "../types/mission-feedback";
 import {
 	formatTaskProgressLine,
@@ -21,7 +21,7 @@ import {
 
 /** A parsed task with `n` waypoints along a line of longitude 4.0 + i/1000. */
 function task(n: number, extra: Record<string, unknown> = {}): FeedbackTask {
-	const fb = parseMissionFeedback({
+	const fb = parseFeedbackDocument({
 		mission_id: "m",
 		status: 5,
 		tasks: [
@@ -40,7 +40,7 @@ function task(n: number, extra: Record<string, unknown> = {}): FeedbackTask {
 }
 
 function mission(raw: Record<string, unknown>): MissionFeedback {
-	return parseMissionFeedback({ mission_id: "m", tasks: [], ...raw })!;
+	return parseFeedbackDocument({ mission_id: "m", tasks: [], ...raw })!;
 }
 
 describe("missionPhase", () => {
@@ -216,18 +216,18 @@ describe("mission times", () => {
 describe("sortMissions", () => {
 	it("orders active, planned, finished; newest first within a group", () => {
 		const list = [
-			parseMissionFeedback({
+			parseFeedbackDocument({
 				mission_id: "done-old",
 				status: 10,
 				ended_at: "2026-01-01T00:00:00Z",
 			})!,
-			parseMissionFeedback({ mission_id: "planned", status: 1 })!,
-			parseMissionFeedback({
+			parseFeedbackDocument({ mission_id: "planned", status: 1 })!,
+			parseFeedbackDocument({
 				mission_id: "done-new",
 				status: 10,
 				ended_at: "2026-02-01T00:00:00Z",
 			})!,
-			parseMissionFeedback({ mission_id: "running", status: 5 })!,
+			parseFeedbackDocument({ mission_id: "running", status: 5 })!,
 		];
 		expect(sortMissions(list).map((m) => m.mission_id)).toEqual([
 			"running",

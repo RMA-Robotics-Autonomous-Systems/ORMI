@@ -31,6 +31,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 
 import { c2DatasourceProperty } from "../datasource/datasource-select";
 import { C2Call } from "../datasource/remote-calls";
+import { storedDocumentOf } from "../datasource/response";
 import {
 	focusAsset,
 	selectAsset,
@@ -63,11 +64,18 @@ import { useActiveMap, useSelectedMission } from "../state/selection-store";
 import type { C2Feature } from "../types/c2-types";
 import { normalizeMapFeatures } from "./map-registry";
 import { assetTree, importableAssets, renameAsset } from "./mission-asset-tree";
-import { assetId, findAsset, importAsset, removeAsset } from "./mission-assets";
+import {
+	assetId,
+	assetsDocId,
+	findAsset,
+	importAsset,
+	removeAsset,
+} from "./mission-assets";
 import { ContactDetails } from "./contact-details";
 import { contactName } from "./mission-contacts";
 import { MissionContactsWatch } from "./mission-contacts-watch";
 import { MapLayersSection } from "./map-layers-section";
+import { useRevealInList } from "./reveal-in-list";
 import { generateMissionId } from "./mission-list";
 import { PanelEmptyState } from "./panel-empty-state";
 import { useContainerSize } from "./responsive";
@@ -110,6 +118,10 @@ const GROUP_HINT: Partial<Record<"waypoint" | "zone" | "cue", string>> = {
 	cue: "suspected spots",
 };
 
+/** A row "Show in list" brought into view, marked for a moment. */
+const REVEAL_RING_CLASS =
+	"[&_[data-revealed]]:rounded-sm [&_[data-revealed]]:ring-2 [&_[data-revealed]]:ring-ring";
+
 /** Resolve a C2 call definition by name from the available remote calls. */
 function findCall(
 	calls: RemoteCallDefinition[],
@@ -120,6 +132,7 @@ function findCall(
 
 function MissionAssetsBody(props: {
 	listDef: RemoteCallDefinition;
+	getDef: RemoteCallDefinition;
 	saveDef?: RemoteCallDefinition;
 	featuresListDef?: RemoteCallDefinition;
 	contactsDef?: RemoteCallDefinition;
@@ -141,6 +154,7 @@ function MissionAssetsBody(props: {
 	// Ctrl+Y) take a step in the mission's history, as in the other panels.
 	const panelId = useId();
 	useEffect(() => trackEditorPanels(), []);
+	useRevealInList(panelId);
 	const canUndo = missionUndo.canUndo;
 	const canRedo = missionUndo.canRedo;
 	useEffect(() => {
@@ -174,6 +188,9 @@ function MissionAssetsBody(props: {
 	const missionsList = useRemoteCall<Record<string, never>, unknown>(
 		props.listDef,
 	);
+	const missionsGet = useRemoteCall<{ mission_id: string }, unknown>(
+		props.getDef,
+	);
 	const missionsSave = useRemoteCall<{ mission: unknown }, unknown>(
 		props.saveDef ?? props.listDef,
 	);
@@ -181,6 +198,7 @@ function MissionAssetsBody(props: {
 		props.featuresListDef ?? props.listDef,
 	);
 	const { execute: executeMissionsList } = missionsList;
+	const { execute: executeMissionsGet } = missionsGet;
 	const { execute: executeFeaturesList } = featuresList;
 	const { pending, run } = useAsyncAction<string>();
 	// Messages belong to the mission they are about: another mission opened
@@ -217,19 +235,28 @@ function MissionAssetsBody(props: {
 		if (!missionId || hasMissionAssets(missionId)) return;
 		let cancelled = false;
 		void (async () => {
-			const result = await executeMissionsList({});
+			// A 404 is "no assets stored yet"; a failed read loads nothing.
+			const read = storedDocumentOf(
+				await executeMissionsGet({
+					mission_id: assetsDocId(missionId),
+				}),
+			);
 			if (cancelled) return;
-			if (!result.success) {
-				setError(result.error ?? "Could not load the missions.");
+			if (read.kind === "failed") {
+				setError(`Could not load the mission's assets: ${read.error}`);
 				return;
 			}
 			if (!hasMissionAssets(missionId))
-				adoptStoredAssets(missionId, result.data, activeMap ?? "");
+				adoptStoredAssets(
+					missionId,
+					read.kind === "found" ? read.document : null,
+					activeMap ?? "",
+				);
 		})();
 		return () => {
 			cancelled = true;
 		};
-	}, [missionId, executeMissionsList, activeMap, setError]);
+	}, [missionId, executeMissionsGet, activeMap, setError]);
 
 	// The map's own waypoints, zones and cues: what can be imported.
 	const mapName = assets?.map ?? "";
@@ -377,6 +404,8 @@ function MissionAssetsBody(props: {
 		return run("save", async () => {
 			const result = await saveMissionWithGraph(missionId, {
 				list: () => executeMissionsList({}),
+				get: (documentId) =>
+					executeMissionsGet({ mission_id: documentId }),
 				save: (doc) => missionsSave.execute({ mission: doc }),
 			});
 			if (!result.ok) {
@@ -395,6 +424,7 @@ function MissionAssetsBody(props: {
 		props.saveDef,
 		run,
 		executeMissionsList,
+		executeMissionsGet,
 		missionsSave,
 		setError,
 		setNotice,
@@ -405,7 +435,7 @@ function MissionAssetsBody(props: {
 		// one covered by another can be picked and edited from here.
 		return (
 			<div
-				className="h-full min-w-0 flex flex-col gap-2 p-3 text-sm"
+				className={`h-full min-w-0 flex flex-col gap-2 p-3 text-sm ${REVEAL_RING_CLASS}`}
 				{...editorPanelProps("assets", panelId)}
 			>
 				<p className="shrink-0 text-xs text-muted-foreground">
@@ -439,7 +469,7 @@ function MissionAssetsBody(props: {
 	return (
 		<div
 			ref={rootRef}
-			className={`h-full min-w-0 flex flex-col gap-2 text-sm ${narrow ? "p-2" : "p-3"}`}
+			className={`h-full min-w-0 flex flex-col gap-2 text-sm ${narrow ? "p-2" : "p-3"} ${REVEAL_RING_CLASS}`}
 			{...editorPanelProps("assets", panelId)}
 		>
 			{props.contactsDef && (
@@ -635,6 +665,7 @@ const MissionAssetsWidget: React.FC<MissionAssetsProps> = (props) => {
 		() => findCall(calls, C2Call.MissionsList),
 		[calls],
 	);
+	const getDef = useMemo(() => findCall(calls, C2Call.MissionsGet), [calls]);
 	const saveDef = useMemo(
 		() => findCall(calls, C2Call.MissionsSave),
 		[calls],
@@ -647,7 +678,7 @@ const MissionAssetsWidget: React.FC<MissionAssetsProps> = (props) => {
 		() => findCall(calls, C2Call.MissionContacts),
 		[calls],
 	);
-	if (!listDef) {
+	if (!listDef || !getDef) {
 		return (
 			<PanelEmptyState>
 				No C2 datasource. Add a C2 Control datasource.
@@ -657,6 +688,7 @@ const MissionAssetsWidget: React.FC<MissionAssetsProps> = (props) => {
 	return (
 		<MissionAssetsBody
 			listDef={listDef}
+			getDef={getDef}
 			saveDef={saveDef}
 			featuresListDef={featuresListDef}
 			contactsDef={contactsDef}

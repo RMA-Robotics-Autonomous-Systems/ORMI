@@ -1251,17 +1251,19 @@ function RobotRoute(props: { missionId: string; task: FeedbackTask }) {
 				)}
 				<StatList
 					items={
-						p.known
-							? [
-									["Passed", `${p.done} of ${p.total}`],
-									[
-										"Next",
-										p.currentIndex != null
-											? `WP ${p.currentIndex + 1}`
-											: null,
-									],
-								]
-							: [["Waypoints", String(p.total)]]
+						!task.has_waypoints
+							? [["Waypoints", "No route"]]
+							: p.known
+								? [
+										["Passed", `${p.done} of ${p.total}`],
+										[
+											"Next",
+											p.currentIndex != null
+												? `WP ${p.currentIndex + 1}`
+												: null,
+										],
+									]
+								: [["Waypoints", String(p.total)]]
 					}
 				/>
 			</div>
@@ -1296,7 +1298,7 @@ function RobotRoute(props: { missionId: string; task: FeedbackTask }) {
 					],
 					[
 						"Route",
-						task.remaining_m == null
+						task.remaining_m == null && task.has_waypoints
 							? formatDistance(taskDistanceMeters(task))
 							: null,
 					],

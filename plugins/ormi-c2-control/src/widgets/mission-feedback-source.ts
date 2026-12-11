@@ -11,43 +11,16 @@
  * its own mission's slot without interleave flicker.
  *
  * This module owns the two pieces that were previously duplicated in both
- * widgets: {@link parseFeedbackMessage} (parse one buffered message) and
+ * widgets: {@link latestFeedback} (parse the latest buffered message) and
  * {@link usePublishMissionFeedback} (publish every new message, in an effect).
  * Keep ONE copy here.
  */
 
 import { useEffect, useRef } from "react";
 
-import {
-	MissionFeedback,
-	parseMissionFeedback,
-} from "../types/mission-feedback";
+import { MissionFeedback } from "../types/mission-feedback";
+import { parseMissionFeedbackMessage } from "../types/mission-feedback-message";
 import { publishMissionFeedback } from "../state/mission-feedback-store";
-
-/** Raw `c2_msgs/msg/MissionFeedback`: a wrapper around the JSON-string field. */
-export interface RawMissionFeedbackMsg {
-	mission_id?: string;
-	mission_feedback?: string;
-}
-
-/**
- * Parse one buffered wire value into a typed feedback.
- *
- * The wire message wraps the feedback as a JSON string in `mission_feedback`;
- * we also tolerate the already-parsed object (e.g. a topic `property` pointing
- * straight at the inner field).
- * @param value - One buffered message.
- * @returns The parsed feedback, or null.
- */
-export function parseFeedbackMessage(value: unknown): MissionFeedback | null {
-	if (value == null || typeof value !== "object") {
-		return typeof value === "string" ? parseMissionFeedback(value) : null;
-	}
-	const msg = value as RawMissionFeedbackMsg;
-	return typeof msg.mission_feedback === "string"
-		? parseMissionFeedback(msg.mission_feedback)
-		: parseMissionFeedback(value as RawMissionFeedbackMsg);
-}
 
 /**
  * Pull the latest typed feedback out of the local-datasource sources map.
@@ -61,7 +34,7 @@ export function latestFeedback(
 	for (const source of sources.values()) {
 		const value = source.data[source.data.length - 1];
 		if (value == null) continue;
-		const candidate = parseFeedbackMessage(value);
+		const candidate = parseMissionFeedbackMessage(value);
 		if (candidate) latest = candidate;
 	}
 	return latest;
@@ -111,9 +84,7 @@ export function usePublishMissionFeedback(
  *
  * The provider builds a NEW `data` array for a topic only on a flush that
  * carried a message for it, so an unchanged array means nothing new arrived on
- * that topic. Within a new array, object messages are deduped by identity; a
- * bare JSON string has no identity, so only the tail of a freshly flushed buffer
- * is taken as new.
+ * that topic. Within a new array, messages are deduped by identity.
  *
  * @param sources - The provider's per-topic buffered sources.
  * @param seen - Arrays and messages already handed over (mutated).
@@ -129,21 +100,16 @@ export function publishNewFeedbackMessages(
 	for (const source of sources.values()) {
 		if (seen.has(source.data)) continue;
 		seen.add(source.data);
-		const last = source.data.length - 1;
-		source.data.forEach((value, i) => {
-			if (value == null) return;
-			if (typeof value === "object") {
-				if (seen.has(value)) return;
-				seen.add(value);
-			} else if (i !== last) {
-				return;
-			}
-			const fb = parseFeedbackMessage(value);
+		for (const value of source.data) {
+			if (value == null || typeof value !== "object") continue;
+			if (seen.has(value)) continue;
+			seen.add(value);
+			const fb = parseMissionFeedbackMessage(value);
 			if (fb) {
 				publish(fb);
 				published += 1;
 			}
-		});
+		}
 	}
 	return published;
 }

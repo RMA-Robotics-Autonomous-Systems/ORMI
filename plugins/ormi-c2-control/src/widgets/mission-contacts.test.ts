@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { FindingEssence, findingKind, type Finding } from "./findings";
+import { findingKind, type Finding } from "./findings";
 import {
 	contactFacts,
 	contactName,
@@ -27,7 +27,6 @@ function stored(overrides: Record<string, unknown> = {}) {
 		confidence_statistic: 1,
 		source_reliability: 0.9,
 		degraded_fix: false,
-		essence: 2,
 		measurements: [
 			{
 				quantity: "apparent_conductivity",
@@ -83,7 +82,6 @@ describe("a mission's stored contacts", () => {
 		expect(contact?.lngLat).toEqual([4.3916, 50.8442]);
 		expect(contact?.reportedAtMs).toBe(1790244712500);
 		expect(contact?.measurements[0]?.unit).toBe("mS/m");
-		expect(contact?.essence).toBe(FindingEssence.SIMULATED);
 		expect(contact?.visits).toEqual([
 			{
 				agents: ["es"],
@@ -172,11 +170,7 @@ describe("a mission's stored contacts", () => {
 		const facts = Object.fromEntries(
 			contactFacts(contact!, names).map((f) => [f.label, f]),
 		);
-		expect(facts["Essence"]).toEqual({
-			label: "Essence",
-			value: "SIMULATED",
-			warn: true,
-		});
+		expect(facts["Essence"]).toBeUndefined();
 		expect(facts["Found by"]?.value).toBe("Themis_Ge · EMI");
 		expect(facts["During step"]?.value).toBe("Coverage");
 		expect(facts["Found at"]?.value).toContain("42 s into the run");

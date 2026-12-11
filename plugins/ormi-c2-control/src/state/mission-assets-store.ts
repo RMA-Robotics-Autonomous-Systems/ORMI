@@ -22,13 +22,11 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import {
-	assetsDocId,
 	emptyMissionAssets,
 	type MissionAssets,
 	normalizeMissionAssets,
 	readAssetsDocument,
 } from "../widgets/mission-assets";
-import { missionDocuments } from "../widgets/mission-list";
 import {
 	clearMissionHistory,
 	recordMissionCommand,
@@ -99,23 +97,24 @@ export function setMissionAssets(
 }
 
 /**
- * Load a mission's assets off one `c2.missions.list` response: its stored
- * document, or, when it has none yet, no assets on `fallbackMap` (not stored,
- * so the next Save writes it).
+ * Load a mission's assets from its stored `"<mission_id>:assets"` document
+ * (read with `c2.missions.get`), or, when it has none yet, no assets on
+ * `fallbackMap` (not stored, so the next Save writes it).
+ *
+ * A FAILED read must not reach here: the caller reports it, since loading an
+ * empty set for it would let the next Save write over the stored assets.
  *
  * @param missionId - The mission.
- * @param data - The raw list response.
+ * @param document - The stored assets document, or null when the C2 holds
+ *   none (`404`).
  * @param fallbackMap - The map a mission without a document is placed on.
  */
 export function adoptStoredAssets(
 	missionId: string,
-	data: unknown,
+	document: unknown,
 	fallbackMap: string,
 ): void {
-	const found = missionDocuments(data).find(
-		(doc) => doc.mission_id === assetsDocId(missionId),
-	);
-	const stored = readAssetsDocument(found);
+	const stored = readAssetsDocument(document);
 	if (stored) setMissionAssets(missionId, stored, true);
 	else setMissionAssets(missionId, emptyMissionAssets(fallbackMap), false);
 }

@@ -32,14 +32,16 @@ import {
 	type MissionDraft,
 	missionDraftSignature,
 } from "../widgets/mission-editor-helpers";
-import { missionDocuments, normalizeMissions } from "../widgets/mission-list";
+import { normalizeMissions } from "../widgets/mission-list";
 import {
 	assetFeatureTypes,
+	assetsDocId,
 	buildAssetsDocument,
 	type MissionAssets,
 } from "../widgets/mission-assets";
 import { missionBehaviourWord } from "../widgets/mission-config-words";
 import { getActiveMap } from "./selection-store";
+import { storedDocumentOf } from "../datasource/response";
 import {
 	adoptStoredAssets,
 	commitSavedAssets,
@@ -75,10 +77,17 @@ import {
  * is confirmed).
  */
 
-/** The two C2 calls the save needs, bound by the calling widget. */
+/** The C2 calls the save needs, bound by the calling widget. */
 export interface MissionSaveCalls {
 	/** `c2.missions.list` — the stored rows, to merge the draft onto. */
 	list: () => Promise<{ success: boolean; data?: unknown; error?: string }>;
+	/**
+	 * `c2.missions.get` — one stored document by its exact id, for the
+	 * `"<id>:graph"` / `"<id>:assets"` siblings `GET /missions` no longer lists.
+	 */
+	get: (
+		documentId: string,
+	) => Promise<{ success: boolean; data?: unknown; error?: string }>;
 	/** `c2.missions.save` — POST one document to C2DB `missions`. */
 	save: (
 		doc: Record<string, unknown>,
@@ -175,7 +184,7 @@ export function willWriteAssets(
  * Save a mission and its graph.
  *
  * @param missionId - The mission.
- * @param calls - The C2 list and save calls.
+ * @param calls - The C2 list, get and save calls.
  * @returns What was written, or where and why it stopped.
  */
 export async function saveMissionWithGraph(
@@ -202,6 +211,34 @@ export async function saveMissionWithGraph(
 			graphSaved: false,
 		};
 	}
+	// The sibling documents no panel has loaded, read BEFORE anything is
+	// written so a failed read still means "nothing was written". A 404 is
+	// "none stored"; a failed read stops the save, since loading an empty
+	// graph or empty assets for it would write over the stored ones.
+	const needAssets = !getMissionAssets(missionId);
+	const needGraph = !hasMissionGraph(missionId);
+	const [assetsRead, graphRead] = await Promise.all([
+		needAssets
+			? calls.get(assetsDocId(missionId)).then(storedDocumentOf)
+			: null,
+		needGraph
+			? calls.get(graphDocId(missionId)).then(storedDocumentOf)
+			: null,
+	]);
+	for (const [read, what] of [
+		[assetsRead, "map and assets"],
+		[graphRead, "graph"],
+	] as const) {
+		if (read?.kind === "failed") {
+			return {
+				ok: false,
+				stage: "load",
+				error: `Could not read the mission's ${what} from the C2: ${read.error}. Nothing was written.`,
+				graphSaved: false,
+			};
+		}
+	}
+
 	// No panel has loaded the draft (e.g. only the graph editor is open): the
 	// stored mission IS the draft.
 	if (!getMissionDraft(missionId)) {
@@ -209,11 +246,15 @@ export async function saveMissionWithGraph(
 	}
 
 	// 0. The map and assets. Not loaded by any panel (Submit from the control
-	//    panel alone): read them off the same list, a mission without any
-	//    placed on the map shown. Written whenever they are dirty, or not
-	//    stored yet (a mission opened before it had any).
-	if (!getMissionAssets(missionId)) {
-		adoptStoredAssets(missionId, listed.data, getActiveMap() ?? "");
+	//    panel alone): the stored document read above, or none on the map
+	//    shown. Written whenever they are dirty, or not stored yet (a mission
+	//    opened before it had any).
+	if (assetsRead && !getMissionAssets(missionId)) {
+		adoptStoredAssets(
+			missionId,
+			assetsRead.kind === "found" ? assetsRead.document : null,
+			getActiveMap() ?? "",
+		);
 	}
 	const assets = getMissionAssets(missionId);
 	let assetsSaved = false;
@@ -253,16 +294,12 @@ export async function saveMissionWithGraph(
 	}
 
 	// 1. The graph. Not loaded by any panel (a save from the map alone): its
-	//    stored document is read off the same list, so the mission's
-	//    graph_compiles is re-derived against the assets just written rather
-	//    than left as it was. Written whenever it is dirty, or the mission
-	//    does not point at it yet.
-	if (!hasMissionGraph(missionId)) {
-		const storedGraph = readGraphDocument(
-			missionDocuments(listed.data).find(
-				(doc) => doc.mission_id === graphDocId(missionId),
-			),
-		);
+	//    stored document, read above, so the mission's graph_compiles is
+	//    re-derived against the assets just written rather than left as it
+	//    was. Written whenever it is dirty, or the mission does not point at
+	//    it yet.
+	if (graphRead?.kind === "found" && !hasMissionGraph(missionId)) {
+		const storedGraph = readGraphDocument(graphRead.document);
 		if (storedGraph) setMissionGraph(missionId, storedGraph);
 	}
 	const graph = getMissionGraph(missionId);
@@ -559,7 +596,7 @@ export function summarizeMissionSave(
 		});
 	}
 	// Dirty, but none of the fields this preview can name moved — an objective's
-	// geometry was dragged, a transit constraint was typed. Saying "changed"
+	// geometry was dragged, an arrival time was set. Saying "changed"
 	// without a number is the honest answer; saying nothing would let the
 	// operator confirm a write the dialog never mentioned.
 	if (changes.length === before) {

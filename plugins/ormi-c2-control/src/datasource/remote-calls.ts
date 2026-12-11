@@ -2,6 +2,9 @@ import type { JsonSchema } from "@jsonforms/core";
 import type { RemoteCallDefinition } from "@workspace/ormi-core/datasources";
 
 import { C2ControlSettings, MissionStatusRequest } from "../types/c2-types";
+import { isUuidString } from "../types/uuid";
+import { MISSION_ASSETS_ID_SUFFIX } from "../widgets/mission-assets";
+import { graphDocId, MISSION_GRAPH_ID_SUFFIX } from "../widgets/mission-graph";
 
 /**
  * The C2 remote-call catalog (single source of truth).
@@ -15,8 +18,9 @@ import { C2ControlSettings, MissionStatusRequest } from "../types/c2-types";
  * is nothing at all after a `c2-backend-ros2-node` restart — a running mission
  * became unstoppable). The backend now honours `mission_id` and falls back to the
  * old global only when it is absent, so every command names its target. Do not
- * remove it. `c2.mission.init` additionally double-serializes `mission_config`
- * into a JSON string inside the request JSON.
+ * remove it. `c2.mission.init` sends exactly `{action, mission_id, graph_ref,
+ * vehicles}`: the server refuses any other field (`mission_config` included)
+ * with `400 UNKNOWN_FIELD`.
  *
  * ⚠ TIMEOUTS — every spec carries a {@link C2CallSpec.timeoutMs}, applied by the
  * transport. No call site passes one, and a call with no timeout leaves
@@ -47,6 +51,7 @@ export const C2Call = {
 	MissionStop: "c2.mission.stop",
 	MissionDelete: "c2.mission.delete",
 	MissionsList: "c2.missions.list",
+	MissionsGet: "c2.missions.get",
 	MissionsSave: "c2.missions.save",
 	MissionsDelete: "c2.missions.delete",
 	MissionContacts: "c2.missions.contacts",
@@ -72,12 +77,10 @@ export interface C2BuiltRequest {
 /**
  * Which C2 surface a call talks to.
  *
- * `command` → the C++ REST service on `missionControlUrl` (`:5001`), which
- * requires the auth token on every request. `db` → the Mongo REST service on
- * `dbUrl` (`:5000`), which requires it on mutations only. The distinction is
- * what keeps the token off the DB host's reads (see {@link requiresC2Auth}),
- * and it also decides whether a call may be cancelled: a command's outcome is
- * unknown once its POST has left.
+ * `command` → the C++ REST service on `missionControlUrl` (`:5001`). `db` →
+ * the Mongo REST service on `dbUrl` (`:5000`). Both require the auth token on
+ * every request (see {@link requiresC2Auth}). The scope decides whether a call
+ * may be cancelled: a command's outcome is unknown once its POST has left.
  */
 export type C2CallScope = "command" | "db";
 
@@ -104,15 +107,24 @@ export interface C2CallSpec {
 	 * of two mission ids disagreed, or which key tripped the injection guard.
 	 */
 	validate?: (request: Record<string, unknown>) => string | null;
+	/**
+	 * A single-document read: the transport answers a `404 MISSION_NOT_FOUND`
+	 * as a SUCCESS whose data is `{ found: false }`, and a `200`
+	 * as `{ found: true, document }` (see `interpretDocumentRead`). Without it,
+	 * a missing document and a transport failure would be one `success: false`.
+	 */
+	documentRead?: boolean;
 }
 
 /**
  * Apply the optional C2 auth token to a request's headers.
  *
- * One token, two surfaces: the new backend FAILS CLOSED, and `:5001` requires
- * the token on every request while `:5000` requires it on every mutation
- * (POST/PUT/PATCH/DELETE — GET stays open). See {@link requiresC2Auth}. The token is sent only when the
- * operator has configured one, so:
+ * One token, two surfaces: the backend FAILS CLOSED, and both `:5001` and
+ * `:5000` require the token on every request, reads included (only `:5000`
+ * `GET /health` is open, and this plugin does not call it). The datasource
+ * carries ONE token setting (`missionControlToken`) for both surfaces: the
+ * C2's two servers are configured with the same key. The token is sent only
+ * when the operator has configured one, so:
  *  - against the old backend still running in the containers, nothing changes
  *    (no token → no headers; a configured token is an ignored header);
  *  - against the new backend the operator fills in the datasource field and the
@@ -154,14 +166,14 @@ export function applyC2Auth(
 /**
  * Whether a call must carry the token, per the backend's rules.
  *
- * `:5001` — **every** request, including the `OPTIONS` preflight.
- * `:5000` — every **mutating** request (POST/PUT/PATCH/DELETE). GET stays open.
+ * Both surfaces now require it on **every** request, GETs included: `:5000`
+ * used to leave reads open and refuses them with `401` since the hardening
+ * (MAF #168). The only open route, `:5000 GET /health`, is not in this
+ * catalog. Kept as a function, with the scope and method it no longer
+ * distinguishes, so a future exception has one place to live.
  *
- * GETs are deliberately left bare rather than "authenticated anyway for
- * simplicity": an `Authorization` header makes a request non-simple and forces a
- * CORS preflight, so blanket-attaching it would double the round trips on the
- * read path (the maps list, the features list, the 5 s planner-status poll) for
- * a credential the server does not check there.
+ * Every authenticated request is preflighted (the headers are non-simple),
+ * reads included; the C2 lists both headers in `Access-Control-Allow-Headers`.
  *
  * @param scope - The call's surface.
  * @param method - The HTTP method (undefined is treated as GET, per `fetch`).
@@ -171,9 +183,9 @@ export function requiresC2Auth(
 	scope: C2CallScope,
 	method: string | undefined,
 ): boolean {
-	if (scope === "command") return true;
-	const verb = (method ?? "GET").toUpperCase();
-	return verb !== "GET" && verb !== "HEAD";
+	void scope;
+	void method;
+	return true;
 }
 
 /**
@@ -225,6 +237,40 @@ export function isRejectedMissionId(id: unknown): boolean {
 	if (typeof id !== "string") return true;
 	const trimmed = id.trim();
 	return trimmed.length === 0 || trimmed.toLowerCase() === NIL_UUID;
+}
+
+/**
+ * Whether a mission id is a UUID the C2 accepts as a stored mission
+ * (`initialize`, `POST /missions`): a canonical UUID that is not the nil one.
+ *
+ * Every id this plugin mints is one ({@link randomUuid}); a mission stored
+ * under an older `mission-<timestamp>` id can no longer be submitted or saved
+ * and has to be duplicated, which mints a UUID.
+ *
+ * @param id - The mission id to check.
+ * @returns True when the C2 accepts it.
+ */
+export function isAcceptedMissionId(id: unknown): boolean {
+	if (typeof id !== "string") return false;
+	const trimmed = id.trim();
+	return isUuidString(trimmed) && trimmed.toLowerCase() !== NIL_UUID;
+}
+
+/**
+ * Whether a stored document id is one `POST /missions` accepts: a mission
+ * UUID, or its `<uuid>:graph` / `<uuid>:assets` sibling.
+ *
+ * @param id - The document's `mission_id`.
+ * @returns True when the C2 accepts it.
+ */
+export function isAcceptedDocumentId(id: unknown): boolean {
+	if (typeof id !== "string") return false;
+	for (const suffix of [MISSION_GRAPH_ID_SUFFIX, MISSION_ASSETS_ID_SUFFIX]) {
+		if (id.endsWith(suffix)) {
+			return isAcceptedMissionId(id.slice(0, -suffix.length));
+		}
+	}
+	return isAcceptedMissionId(id);
 }
 
 /**
@@ -295,59 +341,56 @@ function changeStatus(
 export const C2_CALL_SPECS: C2CallSpec[] = [
 	{
 		name: C2Call.MissionInit,
-		description: "Submit a mission config to the C2 for planning.",
+		description: "Submit a mission to the C2 for planning.",
 		scope: "command",
 		timeoutMs: COMMAND_TIMEOUT_MS,
 		validate: (req) => {
-			if (isRejectedMissionId(req.mission_id)) {
+			if (!isAcceptedMissionId(req.mission_id)) {
 				return "This mission has no valid id. Duplicate it to get a new one.";
 			}
-			const missionId = requestMissionId(req);
-			const cfg = req.mission_config as
-				{ mission_id?: unknown } | undefined;
-			// The backend now requires top-level mission_id === mission_config.mission_id
-			// (400 MISSION_ID_MISMATCH). A config with NO id is stamped in `build`;
-			// a config with a DIFFERENT id is a real inconsistency and is refused.
+			const vehicles = req.vehicles;
 			if (
-				cfg &&
-				typeof cfg.mission_id === "string" &&
-				cfg.mission_id.trim() !== missionId
+				!Array.isArray(vehicles) ||
+				vehicles.length === 0 ||
+				!vehicles.every(
+					(v) => typeof v === "string" && v.trim().length > 0,
+				)
 			) {
-				return `Mission id mismatch: submitting "${String(missionId)}" but its config says "${cfg.mission_id}".`;
+				return "This mission has no vehicles. Add one, then submit.";
 			}
-			const bad = findUnsafeMongoKey(req.mission_config);
-			return bad
-				? `The mission config contains a key the C2 rejects: "${bad}". Remove it and retry.`
-				: null;
+			return null;
 		},
 		requestSchema: {
 			type: "object",
 			properties: {
 				mission_id: { type: "string", title: "Mission ID" },
-				mission_config: { type: "object", title: "Mission Config" },
+				vehicles: {
+					type: "array",
+					title: "Vehicles",
+					items: { type: "string" },
+				},
 			},
-			required: ["mission_id", "mission_config"],
+			required: ["mission_id", "vehicles"],
 		},
 		build: (s, req) => {
-			const missionId = requestMissionId(req) ?? req.mission_id;
+			const missionId = requestMissionId(req) ?? String(req.mission_id);
+			const vehicles = Array.isArray(req.vehicles)
+				? (req.vehicles as unknown[]).map((v) => String(v).trim())
+				: [];
 			return {
 				url: `${s.missionControlUrl}/mission_control`,
 				init: {
 					method: "POST",
 					headers: JSON_HEADERS,
+					// Exactly these four keys: any other field (the old
+					// `mission_config` included) is a 400 UNKNOWN_FIELD. The
+					// planner reads the graph by `graph_ref` from C2DB, and each
+					// vehicle's own `max_speed` caps its speed.
 					body: JSON.stringify({
 						action: "initialize",
 						mission_id: missionId,
-						// double-serialized: mission_config is a JSON string inside the request JSON.
-						// Its mission_id is stamped to the top-level one (the backend requires
-						// them equal; `validate` has already refused a genuine disagreement).
-						mission_config: JSON.stringify({
-							...((req.mission_config as Record<
-								string,
-								unknown
-							>) ?? {}),
-							mission_id: missionId,
-						}),
+						graph_ref: graphDocId(missionId),
+						vehicles,
 					}),
 				},
 			};
@@ -387,11 +430,37 @@ export const C2_CALL_SPECS: C2CallSpec[] = [
 		build: (s) => ({ url: `${s.dbUrl}/missions`, init: { method: "GET" } }),
 	},
 	{
+		// One stored document by its exact `mission_id`: a mission, or its
+		// `<uuid>:graph` / `<uuid>:assets` sibling (the colon percent-encoded,
+		// as DELETE does). `GET /missions` lists missions only, so this is
+		// the only way to read a sibling. A 404 is "no such document", never
+		// an empty one: see `documentRead`.
+		name: C2Call.MissionsGet,
+		description: "Read one stored mission document.",
+		scope: "db",
+		timeoutMs: READ_TIMEOUT_MS,
+		documentRead: true,
+		requestSchema: {
+			type: "object",
+			properties: { mission_id: { type: "string", title: "Mission ID" } },
+			required: ["mission_id"],
+		},
+		build: (s, req) => ({
+			url: `${s.dbUrl}/missions/${enc(String(req.mission_id ?? ""))}`,
+			init: { method: "GET" },
+		}),
+	},
+	{
 		name: C2Call.MissionsSave,
 		description: "Create or update a stored mission.",
 		scope: "db",
 		timeoutMs: COMMAND_TIMEOUT_MS,
 		validate: (req) => {
+			const id = (req.mission as { mission_id?: unknown } | undefined)
+				?.mission_id;
+			if (!isAcceptedDocumentId(id)) {
+				return `The C2 refuses the mission id "${String(id ?? "")}". Duplicate the mission to get a new one.`;
+			}
 			const bad = findUnsafeMongoKey(req.mission);
 			return bad
 				? `The request contains a key the C2 rejects: "${bad}".`

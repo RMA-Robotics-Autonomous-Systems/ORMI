@@ -8,11 +8,7 @@ import {
 	recordFinding,
 	subscribe,
 } from "./findings-store";
-import {
-	ConfidenceStatistic,
-	FindingEssence,
-	type Finding,
-} from "../widgets/findings";
+import { ConfidenceStatistic, type Finding } from "../widgets/findings";
 
 /** A parsed finding. */
 function finding(overrides: Partial<Finding> = {}): Finding {
@@ -20,7 +16,6 @@ function finding(overrides: Partial<Finding> = {}): Finding {
 		uid: "f-1",
 		mission_id: "m-1",
 		stampMs: 1,
-		essence: FindingEssence.REAL,
 		lngLat: [4.39, 50.84],
 		altitude: 0,
 		supportUids: [],

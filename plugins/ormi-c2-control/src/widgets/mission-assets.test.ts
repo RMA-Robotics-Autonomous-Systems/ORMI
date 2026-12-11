@@ -128,13 +128,11 @@ describe("the assets store", () => {
 	it("adopts a stored document as stored and clean", () => {
 		adoptStoredAssets(
 			"m1",
-			[
-				{
-					mission_id: "m1:assets",
-					map: "Park",
-					features: [feature("wp", "waypoint")],
-				},
-			],
+			{
+				mission_id: "m1:assets",
+				map: "Park",
+				features: [feature("wp", "waypoint")],
+			},
 			"RMA",
 		);
 		expect(getMissionAssets("m1")?.map).toBe("Park");
@@ -142,14 +140,14 @@ describe("the assets store", () => {
 		expect(isMissionAssetsDirty("m1")).toBe(false);
 	});
 
-	it("places a mission with no document on the fallback map, not stored", () => {
-		adoptStoredAssets("m1", [{ mission_id: "m1" }], "RMA");
+	it("places a mission with no document (a 404) on the fallback map, not stored", () => {
+		adoptStoredAssets("m1", null, "RMA");
 		expect(getMissionAssets("m1")).toEqual({ map: "RMA", features: [] });
 		expect(isMissionAssetsStored("m1")).toBe(false);
 	});
 
 	it("places a mission once, without marking it dirty", () => {
-		adoptStoredAssets("m1", [], "");
+		adoptStoredAssets("m1", null, "");
 		placeMissionAssets("m1", "RMA");
 		placeMissionAssets("m1", "Park");
 		expect(getMissionAssets("m1")?.map).toBe("RMA");
@@ -159,7 +157,7 @@ describe("the assets store", () => {
 	it("placing a STORED mission that has no map marks it dirty, so Save writes the fix", () => {
 		adoptStoredAssets(
 			"m1",
-			[{ mission_id: "m1:assets", map: "", features: [] }],
+			{ mission_id: "m1:assets", map: "", features: [] },
 			"",
 		);
 		expect(isMissionAssetsStored("m1")).toBe(true);
@@ -168,7 +166,7 @@ describe("the assets store", () => {
 	});
 
 	it("marks an edit dirty, and ignores an edit that changes nothing", () => {
-		adoptStoredAssets("m1", [], "RMA");
+		adoptStoredAssets("m1", null, "RMA");
 		editMissionAssets("m1", (a) => removeAsset(a, "nope"));
 		expect(isMissionAssetsDirty("m1")).toBe(false);
 		editMissionAssets("m1", (a) =>

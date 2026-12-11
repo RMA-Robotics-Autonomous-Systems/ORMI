@@ -2,15 +2,12 @@ import { describe, expect, it } from "bun:test";
 
 import {
 	ConfidenceStatistic,
-	FindingEssence,
 	cueFeatureToFinding,
-	essenceLabel,
 	findingKind,
 	findingLabel,
 	findingStampMs,
 	findingsOfMission,
 	findingsToFeatureCollection,
-	isSimulatedEssence,
 	parseFinding,
 	tallyFindings,
 	type Finding,
@@ -22,7 +19,6 @@ function rawFinding(overrides: Record<string, unknown> = {}) {
 		uid: "f-1",
 		mission_id: "m-1",
 		stamp: { sec: 1758000000, nanosec: 500_000_000 },
-		essence: FindingEssence.REAL,
 		position: { latitude: 50.84, longitude: 4.39, altitude: 12 },
 		position_covariance: new Array(9).fill(0),
 		support_uids: [],
@@ -57,7 +53,6 @@ function finding(overrides: Partial<Finding> = {}): Finding {
 		uid: "f-1",
 		mission_id: "m-1",
 		stampMs: 0,
-		essence: FindingEssence.REAL,
 		lngLat: [4.39, 50.84],
 		altitude: 0,
 		supportUids: [],
@@ -147,7 +142,6 @@ describe("parseFinding", () => {
 		expect(parsed?.confidence).toBe(0);
 		expect(parsed?.supportUids).toEqual([]);
 		expect(parsed?.measurements).toEqual([]);
-		expect(parsed?.essence).toBe(FindingEssence.UNKNOWN);
 	});
 
 	it("returns null for junk", () => {
@@ -200,32 +194,21 @@ describe("the derived name", () => {
 	});
 });
 
-describe("essence is a safety property", () => {
-	it("flags everything that is not confirmed real, including UNKNOWN", () => {
-		// A publisher that never sets the field sends 0. Flagging an unset
-		// essence is the failure direction that cannot get anybody hurt;
-		// treating it as real is the one that can.
-		expect(isSimulatedEssence(FindingEssence.REAL)).toBe(false);
-		expect(isSimulatedEssence(FindingEssence.UNKNOWN)).toBe(true);
-		expect(isSimulatedEssence(FindingEssence.SIMULATED)).toBe(true);
-		expect(isSimulatedEssence(FindingEssence.EXERCISE)).toBe(true);
-		expect(isSimulatedEssence(FindingEssence.TEST)).toBe(true);
+describe("a finding without an essence field", () => {
+	it("parses, and nothing reads a removed essence from it", () => {
+		const parsed = parseFinding(rawFinding(), "observation");
+		expect(parsed).not.toBeNull();
+		expect(parsed).not.toHaveProperty("essence");
+		const fc = findingsToFeatureCollection([parsed!]);
+		expect(fc.features[0]?.properties).not.toHaveProperty("essence");
+		expect(fc.features[0]?.properties).not.toHaveProperty("notReal");
+		expect(findingLabel(parsed!)).toBe("contact 72%");
 	});
 
-	it("says which one in words, not only in colour", () => {
-		expect(essenceLabel(FindingEssence.SIMULATED)).toBe("SIMULATED");
-		expect(essenceLabel(FindingEssence.EXERCISE)).toBe("EXERCISE");
-		expect(essenceLabel(FindingEssence.TEST)).toBe("TEST");
-		expect(essenceLabel(FindingEssence.UNKNOWN)).toContain("unknown");
-	});
-
-	it("puts the essence in the label of anything that is not real", () => {
-		expect(
-			findingLabel(finding({ essence: FindingEssence.SIMULATED })),
-		).toContain("SIMULATED");
-		expect(
-			findingLabel(finding({ essence: FindingEssence.REAL })),
-		).not.toContain("SIMULATED");
+	it("ignores a stray essence from an older publisher", () => {
+		const parsed = parseFinding(rawFinding({ essence: 2 }), "observation");
+		expect(parsed).not.toHaveProperty("essence");
+		expect(findingLabel(parsed!)).toBe("contact 72%");
 	});
 });
 
@@ -264,13 +247,6 @@ describe("a cue map feature is the same record", () => {
 		expect(cueFeatureToFinding(bare)?.confidence).toBeCloseTo(0.5);
 	});
 
-	it("is REAL: an operator looking at the ground is a real observation", () => {
-		// The uncertainty of a cue lives in its confidence, not in its essence.
-		// Marking it simulated would put a ring around every operator hunch and
-		// make the ring stop meaning "not a real thing".
-		expect(cueFeatureToFinding(cue)?.essence).toBe(FindingEssence.REAL);
-	});
-
 	it("ignores every other feature type", () => {
 		expect(
 			cueFeatureToFinding({
@@ -306,13 +282,12 @@ describe("tallyFindings", () => {
 			}),
 			finding({ uid: "b", supportUids: ["a"] }),
 			finding({ uid: "c", supportUids: ["a", "b"] }),
-			finding({ uid: "d", essence: FindingEssence.SIMULATED }),
+			finding({ uid: "d" }),
 			finding({ uid: "e", supersededBy: "c" }),
 		]);
 		expect(tally.total).toBe(5);
 		expect(tally.cues).toBe(1);
 		expect(tally.contacts).toBe(4);
-		expect(tally.notReal).toBe(1);
 		expect(tally.superseded).toBe(1);
 	});
 });
@@ -354,20 +329,6 @@ describe("findingsToFeatureCollection", () => {
 			"live",
 		]);
 		expect(fc.features[0]?.properties.superseded).toBe(true);
-	});
-
-	it("marks not-real findings so the layer can ring them", () => {
-		const fc = findingsToFeatureCollection([
-			finding({ uid: "sim", essence: FindingEssence.SIMULATED }),
-			finding({ uid: "real", essence: FindingEssence.REAL }),
-			finding({ uid: "unset", essence: FindingEssence.UNKNOWN }),
-		]);
-		const notReal = new Map(
-			fc.features.map((f) => [f.properties.uid, f.properties.notReal]),
-		);
-		expect(notReal.get("sim")).toBe(true);
-		expect(notReal.get("unset")).toBe(true);
-		expect(notReal.get("real")).toBe(false);
 	});
 
 	it("keeps the position as [lng, lat]", () => {

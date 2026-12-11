@@ -1,15 +1,13 @@
 "use client";
 
 /**
- * Per-mission planner-state store — last {@link PlannerState} keyed by
- * `mission_id`.
+ * Planner-state store: the last per-planner map from
+ * `/multi_robot/planner/state`, read per mission.
  *
- * A tiny module-level store mapping a mission's `mission_id` to its most recent
- * planner state, fed from `/multi_robot/planner/state`. It is the planner-side
- * twin of the per-mission feedback store (`state/mission-feedback-store.ts`):
- * the planner topic carries state for ALL missions interleaved in each message,
- * so a widget reads ONLY its own mission's state via {@link usePlannerState}
- * without an interleaved message for another mission blanking it.
+ * The topic lists every planner the planner node holds, and a planner is one
+ * step of a mission (`"<mission>:<step>:<n>"`), so a widget reads its own
+ * mission's state through {@link usePlannerState}, which folds that mission's
+ * planners with {@link missionPlannerState}.
  *
  * Read through `useSyncExternalStore` with an identity-stable, change-fresh
  * snapshot — same contract as the selection store (`state/selection-store.ts`)
@@ -27,10 +25,12 @@ import { useCallback, useSyncExternalStore } from "react";
 import {
 	PlannerState,
 	PlannerStateMap,
+	missionPlannerState,
+	plannerMissionId,
 	plannerStateSignature,
 } from "../types/planner-state";
 
-/** mission_id → last planner state. */
+/** planner_id → last planner entry. */
 let states: PlannerStateMap = {};
 
 /** Signature of the current `states` map — the content-change detector. */
@@ -54,26 +54,48 @@ export const PLANNER_STALE_AFTER_MS = 15_000;
 /** Subscribers notified on every change. */
 const listeners = new Set<() => void>();
 
+/** planner_ids already reported as naming no mission, so each warns once. */
+const warnedPlannerIds = new Set<string>();
+
+/**
+ * Log every planner whose id names no mission. Such a planner is folded into
+ * no mission's state, so its mission's planning line stays blank; the console
+ * is the only place that says why.
+ *
+ * @param map - The parsed per-planner map.
+ */
+function warnUnattributedPlanners(map: PlannerStateMap): void {
+	for (const plannerId of Object.keys(map)) {
+		if (plannerMissionId(plannerId) != null) continue;
+		if (warnedPlannerIds.has(plannerId)) continue;
+		warnedPlannerIds.add(plannerId);
+		console.error(
+			`[c2] planner "${plannerId}" names no mission (expected "<mission uuid>:<step>:<n>"); its state is shown on no mission.`,
+		);
+	}
+}
+
 /** Notify all subscribers. */
 function emit(): void {
 	for (const listener of listeners) listener();
 }
 
 /**
- * Publish a freshly parsed per-mission state map.
+ * Publish a freshly parsed per-planner map.
  *
  * A pure no-op (no swap, no notification) when the incoming map is identical to
  * the stored one — the planner topic republishes continuously, so identical
  * republishes MUST NOT churn consumers. The map is replaced wholesale (the
- * planner publishes the full per-mission list every tick, so a mission absent
- * from the new map has genuinely been cleared by the planner).
+ * planner publishes its full list every tick, so a planner absent from the new
+ * map is gone).
  *
- * @param map - The parsed per-mission state map.
+ * @param map - The parsed per-planner map.
  */
 export function publishPlannerState(map: PlannerStateMap): void {
 	const sig = plannerStateSignature(map);
 	updatedAt = Date.now();
 	if (sig === statesSig) return;
+	warnUnattributedPlanners(map);
 	states = map;
 	statesSig = sig;
 	emit();
@@ -90,7 +112,7 @@ export function getPlannerState(
 	missionId: string | null | undefined,
 ): PlannerState | null {
 	if (!missionId) return null;
-	return states[missionId] ?? null;
+	return missionPlannerState(states, missionId);
 }
 
 /**

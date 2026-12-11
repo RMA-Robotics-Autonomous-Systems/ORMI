@@ -26,7 +26,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { c2DatasourceProperty } from "../datasource/datasource-select";
 import { C2Call } from "../datasource/remote-calls";
-import { C2ErrorCode, c2ResultCode } from "../datasource/response";
+import {
+	C2ErrorCode,
+	c2ResultCode,
+	storedDocumentOf,
+} from "../datasource/response";
 import {
 	MissionConfigIssue,
 	validateMissionConfig,
@@ -40,7 +44,6 @@ import { publishMissionNames } from "../state/c2-catalog-store";
 import {
 	MissionRow,
 	duplicateMissionDocuments,
-	missionDocuments,
 	newMissionStub,
 	normalizeMissions,
 } from "./mission-list";
@@ -96,10 +99,14 @@ function missionIdOf(mission: unknown): string | null {
 /** Inner body once the CRUD call definitions are resolved. */
 function MissionBrowserBody(props: {
 	listDef: RemoteCallDefinition;
+	getDef?: RemoteCallDefinition;
 	saveDef?: RemoteCallDefinition;
 	deleteDef?: RemoteCallDefinition;
 }) {
 	const list = useRemoteCall<Record<string, never>, unknown>(props.listDef);
+	const get = useRemoteCall<{ mission_id: string }, unknown>(
+		props.getDef ?? props.listDef,
+	);
 	const save = useRemoteCall<{ mission: unknown }, unknown>(
 		props.saveDef ?? props.listDef,
 	);
@@ -138,6 +145,7 @@ function MissionBrowserBody(props: {
 	const [confirmDelete, setConfirmDelete] = useState<MissionRow | null>(null);
 
 	const { execute: executeList } = list;
+	const { execute: executeGet } = get;
 
 	/** Fetch (or refetch) the mission list. */
 	const refetch = useCallback(async () => {
@@ -221,7 +229,7 @@ function MissionBrowserBody(props: {
 	/** Duplicate an existing mission as a fresh copy. */
 	const handleDuplicate = useCallback(
 		(row: MissionRow) => {
-			if (!props.saveDef) {
+			if (!props.saveDef || !props.getDef) {
 				setError("This C2 cannot save missions.");
 				return;
 			}
@@ -229,23 +237,30 @@ function MissionBrowserBody(props: {
 			// and the map + assets and the graph come too, written first so the
 			// copy's graph_ref never names a document that is not there.
 			return run("save", async () => {
-				const listed = await executeList({});
-				if (!listed.success) {
-					setError(
-						`"${row.name}" was not duplicated. Could not read the missions: ${listed.error ?? "the request failed"}`,
-					);
-					return;
+				// Each sibling is read on its own; a 404 means the mission has
+				// none, a failed read stops the copy (a copy without its graph
+				// would look complete and run nothing).
+				const readDocument = async (id: string) =>
+					storedDocumentOf(await executeGet({ mission_id: id }));
+				const [graphRead, assetsRead] = await Promise.all([
+					readDocument(graphDocId(row.mission_id)),
+					readDocument(assetsDocId(row.mission_id)),
+				]);
+				for (const [read, what] of [
+					[graphRead, "graph"],
+					[assetsRead, "map and assets"],
+				] as const) {
+					if (read.kind === "failed") {
+						setError(
+							`"${row.name}" was not duplicated. Could not read its ${what}: ${read.error}`,
+						);
+						return;
+					}
 				}
-				const graphDoc = missionDocuments(listed.data).find(
-					(doc) => doc.mission_id === graphDocId(row.mission_id),
-				);
-				const assetsDoc = missionDocuments(listed.data).find(
-					(doc) => doc.mission_id === assetsDocId(row.mission_id),
-				);
 				const copy = duplicateMissionDocuments(
 					row.raw,
-					graphDoc ?? null,
-					assetsDoc ?? null,
+					graphRead.kind === "found" ? graphRead.document : null,
+					assetsRead.kind === "found" ? assetsRead.document : null,
 					`${row.name} (copy)`,
 				);
 				if (copy.assets) {
@@ -285,7 +300,7 @@ function MissionBrowserBody(props: {
 				await refetch();
 			});
 		},
-		[props.saveDef, executeList, save, run, refetch],
+		[props.saveDef, props.getDef, executeGet, save, run, refetch],
 	);
 
 	/** Delete a mission then refetch. */
@@ -553,6 +568,7 @@ const MissionBrowserWidget: React.FC<MissionBrowserProps> = (props) => {
 		() => findCall(calls, C2Call.MissionsList),
 		[calls],
 	);
+	const getDef = useMemo(() => findCall(calls, C2Call.MissionsGet), [calls]);
 	const saveDef = useMemo(
 		() => findCall(calls, C2Call.MissionsSave),
 		[calls],
@@ -573,6 +589,7 @@ const MissionBrowserWidget: React.FC<MissionBrowserProps> = (props) => {
 	return (
 		<MissionBrowserBody
 			listDef={listDef}
+			getDef={getDef}
 			saveDef={saveDef}
 			deleteDef={deleteDef}
 		/>

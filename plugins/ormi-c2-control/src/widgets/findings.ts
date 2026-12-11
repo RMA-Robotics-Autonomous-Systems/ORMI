@@ -29,14 +29,6 @@ import { readFeatureCategory, readFeatureId } from "./feature-geojson";
  * the live ones — because "this was withdrawn" and "this never existed" are
  * different things to an operator retracing their own decisions.
  *
- * ## Essence is a safety property
- *
- * `essence` exists so a simulated finding can never be mistaken for a real one.
- * Anything that is not `ESSENCE_REAL` is flagged on the map — including
- * `ESSENCE_UNKNOWN`, deliberately. A publisher that never sets the field sends
- * `0`, and flagging an unset one is the failure direction that cannot hurt
- * anybody; not flagging it is the one that can.
- *
  * ⚠ COORDINATE RULE — `position` is a `geographic_msgs/GeoPoint`
  * (`{latitude, longitude, altitude}`), i.e. already geographic with no frame to
  * resolve and no swap to perform. It is read into `[lng, lat]`, the order
@@ -47,15 +39,6 @@ import { readFeatureCategory, readFeatureId } from "./feature-geojson";
 
 /** Wire schema name for a finding; the topic slots claim this raw type. */
 export const FINDING_RAW_TYPE = "payload_msgs/msg/Finding";
-
-/** `Finding.essence` — never let a simulated finding read as a real one. */
-export enum FindingEssence {
-	UNKNOWN = 0,
-	REAL = 1,
-	SIMULATED = 2,
-	EXERCISE = 3,
-	TEST = 4,
-}
 
 /** `Confidence.statistic_type` — on what basis the value should be believed. */
 export enum ConfidenceStatistic {
@@ -96,7 +79,6 @@ export interface Finding {
 	mission_id: string;
 	/** `builtin_interfaces/Time` folded to epoch milliseconds; 0 when unset. */
 	stampMs: number;
-	essence: FindingEssence;
 	/** `[lng, lat]` — from `GeoPoint`, geographic already, no swap. */
 	lngLat: [number, number];
 	altitude: number;
@@ -167,27 +149,6 @@ export function findingSupportDepth(finding: Finding): number {
 	return finding.supportUids.length;
 }
 
-/** Whether a finding must be flagged as not-confirmed-real on the map. */
-export function isSimulatedEssence(essence: FindingEssence): boolean {
-	return essence !== FindingEssence.REAL;
-}
-
-/** Operator-facing label for an essence value. */
-export function essenceLabel(essence: FindingEssence): string {
-	switch (essence) {
-		case FindingEssence.REAL:
-			return "real";
-		case FindingEssence.SIMULATED:
-			return "SIMULATED";
-		case FindingEssence.EXERCISE:
-			return "EXERCISE";
-		case FindingEssence.TEST:
-			return "TEST";
-		default:
-			return "essence unknown";
-	}
-}
-
 /**
  * Parse a raw `payload_msgs/msg/Finding` into a {@link Finding}.
  *
@@ -246,7 +207,6 @@ export function parseFinding(
 		uid,
 		mission_id: str(msg.mission_id),
 		stampMs: findingStampMs(msg.stamp),
-		essence: num(msg.essence, FindingEssence.UNKNOWN) as FindingEssence,
 		lngLat: [lng, lat],
 		altitude: num(position.altitude),
 		supportUids: Array.isArray(msg.support_uids)
@@ -279,9 +239,8 @@ export function parseFinding(
  * This is decision 2 made concrete: a cue and a contact are one data model, so
  * the authored one is converted rather than given a second layer and a second
  * palette. It is support-empty and HUMAN_INSTINCT by construction, which is
- * exactly what {@link findingKind} reads as a cue. Its `essence` is REAL — an
- * operator standing in front of the ground is a real observation, however
- * uncertain; the confidence field is where the uncertainty is said.
+ * exactly what {@link findingKind} reads as a cue; the confidence field is
+ * where its uncertainty is said.
  *
  * `properties.confidence` is honoured when the feature carries one (the backend
  * preserves arbitrary properties now), defaulting to 0.5 — a cue with no stated
@@ -323,7 +282,6 @@ export function cueFeatureToFinding(feature: C2Feature): Finding | null {
 		uid,
 		mission_id: str(feature.properties?.mission_id),
 		stampMs: 0,
-		essence: FindingEssence.REAL,
 		lngLat: [point[0], point[1]],
 		altitude: 0,
 		supportUids: [],
@@ -342,13 +300,11 @@ export function cueFeatureToFinding(feature: C2Feature): Finding | null {
 	};
 }
 
-/** Per-kind counts plus the two states the operator must be able to see. */
+/** Per-kind counts plus the superseded ones. */
 export interface FindingTally {
 	total: number;
 	cues: number;
 	contacts: number;
-	/** Not `ESSENCE_REAL` — simulated, exercise, test, or never stated. */
-	notReal: number;
 	superseded: number;
 }
 
@@ -371,8 +327,7 @@ export function findingsOfMission(
 }
 
 /**
- * Count a set of findings by derived kind, plus the two states that change what
- * an operator may do with them.
+ * Count a set of findings by derived kind, plus the superseded ones.
  *
  * @param findings - The findings to tally.
  * @returns The tally.
@@ -382,13 +337,11 @@ export function tallyFindings(findings: readonly Finding[]): FindingTally {
 		total: findings.length,
 		cues: 0,
 		contacts: 0,
-		notReal: 0,
 		superseded: 0,
 	};
 	for (const finding of findings) {
 		if (findingKind(finding) === "cue") tally.cues += 1;
 		else tally.contacts += 1;
-		if (isSimulatedEssence(finding.essence)) tally.notReal += 1;
 		if (finding.supersededBy) tally.superseded += 1;
 	}
 	return tally;
@@ -404,8 +357,6 @@ export interface FindingFeatureProperties extends Record<string, unknown> {
 	 * items, which were dropped.)
 	 */
 	weight: number;
-	essence: number;
-	notReal: boolean;
 	superseded: boolean;
 	confidence: number;
 	agent_id: string;
@@ -417,12 +368,9 @@ export interface FindingFeatureProperties extends Record<string, unknown> {
 /** A short line naming what a finding is, for a title/tooltip. */
 export function findingLabel(finding: Finding): string {
 	const kind = findingKind(finding);
-	const essence = isSimulatedEssence(finding.essence)
-		? ` · ${essenceLabel(finding.essence)}`
-		: "";
 	const superseded = finding.supersededBy ? " · superseded" : "";
 	const confidence = `${Math.round(finding.confidence * 100)}%`;
-	return `${kind} ${confidence}${essence}${superseded}`;
+	return `${kind} ${confidence}${superseded}`;
 }
 
 /**
@@ -453,8 +401,6 @@ export function findingsToFeatureCollection(
 				uid: finding.uid,
 				kind: findingKind(finding),
 				weight: Math.min(1, finding.supportUids.length),
-				essence: finding.essence,
-				notReal: isSimulatedEssence(finding.essence),
 				superseded: finding.supersededBy.length > 0,
 				confidence: Math.min(1, Math.max(0, finding.confidence)),
 				agent_id: finding.agent_id,

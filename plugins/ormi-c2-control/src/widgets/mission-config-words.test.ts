@@ -22,7 +22,6 @@ describe("missionFieldLabel", () => {
 		expect(missionFieldLabel("vehicles")).toBe("Vehicles");
 		expect(missionFieldLabel("objective.geometries")).toBe("Objectives");
 		expect(missionFieldLabel("behavior")).toBe("Behaviour");
-		expect(missionFieldLabel("start.geometry")).toBe("Start point");
 	});
 
 	it("counts objectives from one, the way an operator does", () => {
@@ -46,10 +45,10 @@ describe("missionFieldLabel", () => {
 	});
 
 	it("has no words for a path nobody authors, so it stays raw", () => {
-		// Deliberately not prettified: "Transit desired vehicle constraints max
-		// speed" is longer, no clearer, and no longer greppable.
+		// Deliberately not prettified: "Objective maximize coverage distances"
+		// is longer, no clearer, and no longer greppable.
 		expect(
-			missionFieldLabel("transit.desired_vehicle_constraints.max_speed"),
+			missionFieldLabel("objective.maximize_coverage_distances"),
 		).toBeNull();
 		expect(missionFieldLabel("")).toBeNull();
 	});
@@ -107,8 +106,8 @@ describe("humanizeMissionIssues", () => {
 
 	it("returns an unknown path untouched", () => {
 		const raw = issue(
-			"transit.desired_vehicle_constraints.max_speed",
-			"Max speed must be a number.",
+			"objective.maximize_coverage_distances",
+			"maximize_coverage_distances must be an array of numbers.",
 			"warning",
 		);
 		const [out] = humanizeMissionIssues([raw]);

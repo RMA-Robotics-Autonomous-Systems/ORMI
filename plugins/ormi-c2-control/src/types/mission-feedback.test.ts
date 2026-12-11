@@ -2,11 +2,11 @@ import { describe, it, expect } from "bun:test";
 import {
 	feedbackPlanSignature,
 	feedbackSignature,
-	parseMissionFeedback,
+	parseFeedbackDocument,
 } from "./mission-feedback";
 import { MissionStatus } from "./c2-types";
 
-describe("parseMissionFeedback", () => {
+describe("parseFeedbackDocument", () => {
 	it("parses a JSON string and swaps [lat,lng] → lngLat", () => {
 		const raw = JSON.stringify({
 			mission_id: "m-1",
@@ -24,7 +24,7 @@ describe("parseMissionFeedback", () => {
 				},
 			],
 		});
-		const fb = parseMissionFeedback(raw);
+		const fb = parseFeedbackDocument(raw);
 		expect(fb).not.toBeNull();
 		expect(fb!.mission_id).toBe("m-1");
 		expect(fb!.status).toBe(MissionStatus.STARTED);
@@ -34,12 +34,12 @@ describe("parseMissionFeedback", () => {
 	});
 
 	it("treats a missing `issue` as null", () => {
-		const fb = parseMissionFeedback({ mission_id: "m-2", status: 1 });
+		const fb = parseFeedbackDocument({ mission_id: "m-2", status: 1 });
 		expect(fb!.issue).toBeNull();
 	});
 
 	it("accepts an already-parsed object", () => {
-		const fb = parseMissionFeedback({
+		const fb = parseFeedbackDocument({
 			mission_id: "m-3",
 			status: 4,
 			tasks: [],
@@ -49,13 +49,13 @@ describe("parseMissionFeedback", () => {
 	});
 
 	it("returns null for invalid / id-less input", () => {
-		expect(parseMissionFeedback("not json")).toBeNull();
-		expect(parseMissionFeedback(null)).toBeNull();
-		expect(parseMissionFeedback({} as never)).toBeNull();
+		expect(parseFeedbackDocument("not json")).toBeNull();
+		expect(parseFeedbackDocument(null)).toBeNull();
+		expect(parseFeedbackDocument({} as never)).toBeNull();
 	});
 
 	it("drops malformed waypoints (missing coordinates)", () => {
-		const fb = parseMissionFeedback({
+		const fb = parseFeedbackDocument({
 			mission_id: "m-4",
 			status: 5,
 			tasks: [
@@ -66,7 +66,7 @@ describe("parseMissionFeedback", () => {
 	});
 });
 
-describe("parseMissionFeedback — schema v2 (optional progress/timing keys)", () => {
+describe("parseFeedbackDocument: optional progress and timing keys", () => {
 	const v2 = {
 		schema: 2,
 		mission_id: "m-v2",
@@ -116,8 +116,7 @@ describe("parseMissionFeedback — schema v2 (optional progress/timing keys)", (
 	};
 
 	it("reads every v2 key", () => {
-		const fb = parseMissionFeedback(JSON.stringify(v2))!;
-		expect(fb.schema).toBe(2);
+		const fb = parseFeedbackDocument(JSON.stringify(v2))!;
 		expect(fb.plan_version).toBe(3);
 		expect(fb.planner_run_id).toBe("run-7");
 		expect(fb.started_at).toBe("2026-09-18T10:04:00Z");
@@ -148,8 +147,8 @@ describe("parseMissionFeedback — schema v2 (optional progress/timing keys)", (
 		expect(w2!.eta).toBe("2026-09-18T10:42:00Z");
 	});
 
-	it("parses a v1 payload to exactly the v1 shape (no v2 keys added)", () => {
-		const fb = parseMissionFeedback({
+	it("a document with nothing optional yields only the required keys", () => {
+		const fb = parseFeedbackDocument({
 			mission_id: "m-v1",
 			status: 5,
 			tasks: [
@@ -161,18 +160,10 @@ describe("parseMissionFeedback — schema v2 (optional progress/timing keys)", (
 			],
 		})!;
 		expect(Object.keys(fb).sort()).toEqual(
-			[
-				"behavior",
-				"date",
-				"issue",
-				"mission_id",
-				"requested_status",
-				"status",
-				"tasks",
-			].sort(),
+			["issue", "mission_id", "status", "tasks"].sort(),
 		);
 		expect(Object.keys(fb.tasks[0]!).sort()).toEqual(
-			["est", "vehicle_id", "waypoints"].sort(),
+			["est", "has_waypoints", "vehicle_id", "waypoints"].sort(),
 		);
 		expect(fb.tasks[0]!.waypoints[0]).toEqual({
 			coordinates: [1, 2],
@@ -184,7 +175,7 @@ describe("parseMissionFeedback — schema v2 (optional progress/timing keys)", (
 	});
 
 	it("drops v2 values of the wrong type instead of coercing them", () => {
-		const fb = parseMissionFeedback({
+		const fb = parseFeedbackDocument({
 			mission_id: "m-bad",
 			status: 5,
 			plan_version: "3",
@@ -213,7 +204,7 @@ describe("parseMissionFeedback — schema v2 (optional progress/timing keys)", (
 	});
 
 	it("clamps progress to 0..1", () => {
-		const fb = parseMissionFeedback({
+		const fb = parseFeedbackDocument({
 			mission_id: "m",
 			status: 5,
 			tasks: [
@@ -225,7 +216,7 @@ describe("parseMissionFeedback — schema v2 (optional progress/timing keys)", (
 	});
 
 	it("survives a null task entry", () => {
-		const fb = parseMissionFeedback({
+		const fb = parseFeedbackDocument({
 			mission_id: "m",
 			status: 5,
 			tasks: [null as never, { vehicle_id: "v", waypoints: [] }],
@@ -234,7 +225,7 @@ describe("parseMissionFeedback — schema v2 (optional progress/timing keys)", (
 	});
 });
 
-describe("feedbackPlanSignature vs feedbackSignature — v2 progress", () => {
+describe("feedbackPlanSignature vs feedbackSignature: progress", () => {
 	const base = {
 		mission_id: "m",
 		status: 5,
@@ -268,25 +259,25 @@ describe("feedbackPlanSignature vs feedbackSignature — v2 progress", () => {
 	};
 
 	it("the full signature changes when progress moves (timeline re-renders)", () => {
-		expect(feedbackSignature(parseMissionFeedback(base)!)).not.toBe(
-			feedbackSignature(parseMissionFeedback(moved)!),
+		expect(feedbackSignature(parseFeedbackDocument(base)!)).not.toBe(
+			feedbackSignature(parseFeedbackDocument(moved)!),
 		);
 	});
 
 	it("the plan signature ignores eta / reached_at / progress (no per-second plan rebuild)", () => {
-		expect(feedbackPlanSignature(parseMissionFeedback(base)!)).toBe(
-			feedbackPlanSignature(parseMissionFeedback(moved)!),
+		expect(feedbackPlanSignature(parseFeedbackDocument(base)!)).toBe(
+			feedbackPlanSignature(parseFeedbackDocument(moved)!),
 		);
 	});
 
 	it("is identical for identical content", () => {
-		expect(feedbackPlanSignature(parseMissionFeedback(base)!)).toBe(
-			feedbackPlanSignature(parseMissionFeedback(base)!),
+		expect(feedbackPlanSignature(parseFeedbackDocument(base)!)).toBe(
+			feedbackPlanSignature(parseFeedbackDocument(base)!),
 		);
 	});
 });
 
-describe("feedbackSignature — v1 envelope fields", () => {
+describe("feedbackSignature: envelope fields", () => {
 	const base = {
 		mission_id: "m",
 		status: 5,
@@ -295,9 +286,9 @@ describe("feedbackSignature — v1 envelope fields", () => {
 	};
 
 	it("changes when only the date moves (v1 missions sort and age on it)", () => {
-		expect(feedbackSignature(parseMissionFeedback(base)!)).not.toBe(
+		expect(feedbackSignature(parseFeedbackDocument(base)!)).not.toBe(
 			feedbackSignature(
-				parseMissionFeedback({
+				parseFeedbackDocument({
 					...base,
 					date: "2026-01-01T00:05:00Z",
 				})!,
@@ -308,12 +299,89 @@ describe("feedbackSignature — v1 envelope fields", () => {
 	it("changes when only the requested status moves", () => {
 		expect(
 			feedbackSignature(
-				parseMissionFeedback({ ...base, requested_status: 1 })!,
+				parseFeedbackDocument({ ...base, requested_status: 1 })!,
 			),
 		).not.toBe(
 			feedbackSignature(
-				parseMissionFeedback({ ...base, requested_status: 3 })!,
+				parseFeedbackDocument({ ...base, requested_status: 3 })!,
 			),
 		);
+	});
+});
+
+describe("parseFeedbackDocument: program and routes", () => {
+	it("groups the document's per-agent program into one entry per chain", () => {
+		const entry = (chain: number, state: string, step: string) => ({
+			chain,
+			done_steps: [],
+			state,
+			step_id: step,
+			step_index: 0,
+			steps: [
+				{
+					gate_nodes: [],
+					kind: "STEP",
+					mode: "all",
+					step_id: step,
+					wait_node: "",
+				},
+			],
+			steps_total: 1,
+		});
+		const fb = parseFeedbackDocument({
+			mission_id: "m",
+			status: 5,
+			program: {
+				es: entry(1, "RUNNING", "go"),
+				fr: entry(0, "DONE", "home"),
+				ge: entry(1, "RUNNING", "go"),
+				xx: entry(2, "NOT_A_STATE", "x"),
+			},
+		})!;
+		expect(fb.program!.map((c) => [c.chain, c.agents, c.state])).toEqual([
+			[0, ["fr"], "DONE"],
+			[1, ["es", "ge"], "RUNNING"],
+		]);
+		expect(
+			parseFeedbackDocument({ mission_id: "m", program: {} })!.program,
+		).toEqual([]);
+		expect(
+			parseFeedbackDocument({ mission_id: "m" })!.program,
+		).toBeUndefined();
+	});
+
+	it("tells a task without a route from a route of no waypoint", () => {
+		const fb = parseFeedbackDocument({
+			mission_id: "m",
+			tasks: [
+				{ vehicle_id: "robot-1" },
+				{ vehicle_id: "robot-2", task_id: "task-2", waypoints: [] },
+			],
+		})!;
+		expect(fb.tasks.map((t) => t.has_waypoints)).toEqual([false, true]);
+	});
+
+	it("keeps zeros as values, and normalises the mission id", () => {
+		const fb = parseFeedbackDocument({
+			mission_id: "8C0F3A8E-1111-4A3B-9C55-0123456789AB",
+			plan_version: 0,
+			tasks: [
+				{
+					vehicle_id: "robot-1",
+					speed_mps: 0,
+					progress: 0,
+					state: 0,
+					current_waypoint_index: 0,
+				},
+			],
+		})!;
+		expect(fb.mission_id).toBe("8c0f3a8e-1111-4a3b-9c55-0123456789ab");
+		expect(fb.plan_version).toBe(0);
+		expect(fb.tasks[0]).toMatchObject({
+			speed_mps: 0,
+			progress: 0,
+			state: 0,
+			current_waypoint_index: 0,
+		});
 	});
 });

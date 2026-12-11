@@ -83,6 +83,9 @@ import {
 	Plus,
 	Redo2,
 	Save,
+	List,
+	Pencil,
+	SquareCheck,
 	Trash2,
 	Undo2,
 	X,
@@ -116,10 +119,10 @@ import {
 	TerraDrawSelectMode,
 	type GeoJSONStoreFeatures,
 } from "terra-draw";
-import { TerraDrawMapLibreGLAdapter } from "terra-draw-maplibre-gl-adapter";
 
 import { c2DatasourceProperty } from "../datasource/datasource-select";
 import { C2Call } from "../datasource/remote-calls";
+import { storedDocumentOf } from "../datasource/response";
 import { C2Feature, MissionConfig, MissionStatus } from "../types/c2-types";
 import {
 	MissionConfigIssue,
@@ -153,6 +156,7 @@ import {
 	type UndoScope,
 } from "./editor-undo-route";
 import {
+	assetsDocId,
 	findAsset,
 	importAsset,
 	isMissionAssetType,
@@ -174,8 +178,10 @@ import { subscribeAssetFocus } from "../state/asset-focus-store";
 import {
 	clearEditorSelection,
 	getEditorSelection,
+	requestReveal,
 	selectedIdsOf,
 	setEditorSelection,
+	subscribeReveal,
 	useSelectedIds,
 	useSelectionIsGroup,
 } from "../state/editor-selection-store";
@@ -240,6 +246,7 @@ import {
 	deleteVertex,
 	hasCoarsePointer,
 	mapSelectOptions,
+	selectHandleStyles,
 	vertexAtClick,
 	type SelectedVertex,
 	type VertexCandidate,
@@ -379,6 +386,13 @@ import {
 import { AutoSelectActiveMission, useNow } from "./now-playing";
 import { parseAutonomyTrajectory } from "./robot-track";
 import { RouteLegend } from "./route-legend";
+import { attachPressGestures, type MenuRequest } from "./press-gesture";
+import { TouchAwareMapLibreAdapter } from "./touch-draw-adapter";
+import {
+	EditorContextMenu,
+	type EditorMenuItem,
+	type EditorMenuState,
+} from "./editor-context-menu";
 import {
 	type RouteKind,
 	feedbackRouteKind,
@@ -816,8 +830,8 @@ function BreadcrumbLayer() {
 }
 
 /**
- * Trajectory overlay body: parses each robot's latest `autonomy_trajectory` (v2
- * only — see `robot-track.ts`) into a line in the robot's colour.
+ * Trajectory overlay body: parses each robot's latest `autonomy_trajectory`
+ * (see `robot-track.ts`) into a line in the robot's colour.
  */
 function AgentTrajectoryOverlayBody(props: {
 	agentByKey: Map<string, string>;
@@ -893,8 +907,8 @@ function AgentTrajectoryOverlayBody(props: {
  * STARTED (live, not a stored snapshot), and each plan is dropped once it is
  * older than 5 s — a plan left over from a finished goal is a lie. Through the same
  * per-agent topic derivation as the localization markers — no new topic
- * configuration. Renders nothing until a v2 trajectory arrives: the legacy
- * payload is metric and is ignored.
+ * configuration. Renders nothing until a trajectory with two valid points
+ * arrives.
  */
 function AgentTrajectoryOverlay(props: {
 	fallbackSource?: DatasourceProviderSettings;
@@ -2481,6 +2495,7 @@ function MissionMapBody(props: {
 	plannerStatusDef?: RemoteCallDefinition;
 	plannerGraphDef?: RemoteCallDefinition;
 	missionsListDef?: RemoteCallDefinition;
+	missionsGetDef?: RemoteCallDefinition;
 	missionsSaveDef?: RemoteCallDefinition;
 	missionContactsDef?: RemoteCallDefinition;
 	feedbackTopic?: SelectedTopic;
@@ -2523,6 +2538,9 @@ function MissionMapBody(props: {
 	);
 	const missionsListCall = useRemoteCall<Record<string, never>, unknown>(
 		props.missionsListDef ?? fallbackDef,
+	);
+	const missionsGetCall = useRemoteCall<{ mission_id: string }, unknown>(
+		props.missionsGetDef ?? fallbackDef,
 	);
 	const missionsSaveCall = useRemoteCall<{ mission: unknown }, unknown>(
 		props.missionsSaveDef ?? fallbackDef,
@@ -3027,6 +3045,8 @@ function MissionMapBody(props: {
 	const { execute: executeFeaturesList } = featuresListCall;
 	const { execute: executePlannerStatus } = plannerStatusCall;
 	const { execute: executeMissionsList } = missionsListCall;
+	const { execute: executeMissionsGet } = missionsGetCall;
+	const hasMissionsGet = props.missionsGetDef !== undefined;
 
 	// Fetch the maps registry; refetch via this when a map is created/deleted.
 	const refetchMaps = useCallback(async () => {
@@ -3384,16 +3404,26 @@ function MissionMapBody(props: {
 		let cancelled = false;
 		void (async () => {
 			if (!hasMissionAssets(missionScope)) {
-				const result = await executeMissionsList({});
+				if (!hasMissionsGet) {
+					setError("This C2 cannot read missions.");
+					return;
+				}
+				// A 404 is "no assets stored yet"; a failed read loads
+				// nothing, so no empty set stands in for stored assets.
+				const read = storedDocumentOf(
+					await executeMissionsGet({
+						mission_id: assetsDocId(missionScope),
+					}),
+				);
 				if (cancelled) return;
-				if (!result.success) {
-					setError(result.error ?? "Failed to read the mission");
+				if (read.kind === "failed") {
+					setError(`Failed to read the mission: ${read.error}`);
 					return;
 				}
 				if (!hasMissionAssets(missionScope))
 					adoptStoredAssets(
 						missionScope,
-						result.data,
+						read.kind === "found" ? read.document : null,
 						selectedMapRef.current,
 					);
 			} else {
@@ -3414,7 +3444,8 @@ function MissionMapBody(props: {
 		missionScope,
 		missionMap,
 		selectedMap,
-		executeMissionsList,
+		executeMissionsGet,
+		hasMissionsGet,
 		changeSelectedMap,
 	]);
 
@@ -3807,6 +3838,15 @@ function MissionMapBody(props: {
 		[clearGroup, setPickedId],
 	);
 
+	// A feature's menu (a right-click, or a long press with a finger or a
+	// pen): the press listeners are made at map load and read the actions
+	// through this ref, filled in once those actions are defined below.
+	const [mapMenu, setMapMenu] = useState<EditorMenuState | null>(null);
+	const mapMenuRef = useRef<{
+		open: (request: MenuRequest) => void;
+		acceptsContextMenu: (request: MenuRequest) => boolean;
+	}>({ open: () => {}, acceptsContextMenu: () => false });
+
 	// terra-draw lifecycle — construct on map load, tear down on unmount. Also
 	// where the live map becomes reachable for the effects that need it.
 	const handleMapLoad = useCallback(() => {
@@ -3814,22 +3854,23 @@ function MissionMapBody(props: {
 		if (!map) return;
 		setMapObserved(true);
 		if (drawRef.current) return;
-		const coarsePointer = hasCoarsePointer();
+		// Whether any pointer is coarse (a finger): read again whenever it
+		// changes (a touchscreen docked or undocked, a tablet's keyboard
+		// cover), for the handle sizes and the snap tolerance.
+		let coarsePointer = hasCoarsePointer();
 		// Snapping to the other features (map-snap.ts). Alt (Option on a
 		// Mac) held bypasses it; the toolbar's Snap toggle is the real
 		// control, and the touch path.
 		let snapBypassHeld = false;
-		const snapDeps = {
+		const snapDeps = (gesture: "drawing" | "dragging") => ({
 			enabled: () => snapEnabledRef.current && !snapBypassHeld,
 			targets: () => snapTargetsRef.current,
-			tolerancePx: snapTolerancePx(coarsePointer),
+			tolerancePx: () => snapTolerancePx(coarsePointer),
 			finishDistancePx: DRAW_FINISH_DISTANCE_PX,
 			onIndicator: snapIndicator.set,
-		};
-		const drawSnapHook = createSnapHook({
-			...snapDeps,
-			gesture: "drawing",
+			gesture,
 		});
+		const drawSnapHook = createSnapHook(snapDeps("drawing"));
 		// terra-draw marks its own snaps with a guidance point; the map's
 		// indicator (SnapIndicatorLayer) replaces it.
 		const drawSnapping = {
@@ -3859,10 +3900,25 @@ function MissionMapBody(props: {
 			linestring: lineMode,
 			polygon: polygonMode,
 		};
+		// Presses on the map: a long press (finger or pen) or a right-click
+		// opens the feature's menu, and a finger's release adds a point only
+		// on a clean tap (`touch-draw-adapter.ts`).
+		const presses = attachPressGestures(map.getCanvasContainer(), {
+			onMenu: (request) => mapMenuRef.current.open(request),
+			acceptsContextMenu: (request) =>
+				mapMenuRef.current.acceptsContextMenu(request),
+		});
+		const selectMode = new TerraDrawSelectMode(
+			mapSelectOptions(
+				coarsePointer,
+				createSnapHook(snapDeps("dragging")),
+			),
+		);
 		const draw = new TerraDraw({
-			adapter: new TerraDrawMapLibreGLAdapter({
-				map: map as MapLibreInstance,
-			}),
+			adapter: new TouchAwareMapLibreAdapter(
+				{ map: map as MapLibreInstance },
+				(pointerId) => presses.tracker.outcomeOf(pointerId),
+			),
 			// The point mode (".mode" === "point") authors single-vertex MISSION
 			// objective geometry only — C2 map features stay line/polygon (the
 			// map-editor context never offers it). The rectangle mode (".mode" ===
@@ -3883,12 +3939,7 @@ function MissionMapBody(props: {
 				// the open edit owns the selection (`MAP_SELECT_OPTIONS`).
 				// Handles sized for the pointers present (larger for a finger).
 				// A dragged vertex snaps to the other features.
-				new TerraDrawSelectMode(
-					mapSelectOptions(
-						coarsePointer,
-						createSnapHook({ ...snapDeps, gesture: "dragging" }),
-					),
-				),
+				selectMode,
 			],
 		});
 		draw.start();
@@ -3940,7 +3991,19 @@ function MissionMapBody(props: {
 		window.addEventListener("keydown", onModifiers, true);
 		window.addEventListener("keyup", onModifiers, true);
 		window.addEventListener("blur", onBlur);
+		const coarseQuery = window.matchMedia?.("(any-pointer: coarse)");
+		const onPointerKind = () => {
+			coarsePointer = hasCoarsePointer();
+			const styles = selectHandleStyles(coarsePointer);
+			// terra-draw re-renders on a style change BEFORE it keeps the
+			// new styles; the second call draws the handles at the new size.
+			selectMode.updateOptions({ styles });
+			selectMode.updateOptions({ styles });
+		};
+		coarseQuery?.addEventListener("change", onPointerKind);
 		drawListenersCleanupRef.current = () => {
+			presses.detach();
+			coarseQuery?.removeEventListener("change", onPointerKind);
 			container.removeEventListener("pointerdown", onPointerDown, true);
 			container.removeEventListener("pointermove", onPointMove);
 			container.removeEventListener("pointerleave", onPointerLeave);
@@ -4874,8 +4937,8 @@ function MissionMapBody(props: {
 	 *
 	 * ## What the re-fetch is still for
 	 *
-	 * `transit` / `start` / `arrival_time` have no UI at all right now, and the
-	 * backend may carry fields this build has never modelled. Those live only
+	 * `objective.arrival_time` has no UI at all right now, and the backend may
+	 * carry fields this build has never modelled. Those live only
 	 * in the freshly-fetched config, so it is the base and the draft is layered
 	 * on top ({@link mergeStoredMission}) — nothing stored is destroyed by a
 	 * save.
@@ -4895,6 +4958,7 @@ function MissionMapBody(props: {
 		// graph first, then the mission re-derived from it.
 		const result = await saveMissionWithGraph(selectedMission, {
 			list: () => executeMissionsList({}),
+			get: (documentId) => executeMissionsGet({ mission_id: documentId }),
 			save: (doc) => missionsSaveCall.execute({ mission: doc }),
 		});
 		setBusy(false);
@@ -4919,6 +4983,7 @@ function MissionMapBody(props: {
 		missionConfig,
 		props.missionsSaveDef,
 		executeMissionsList,
+		executeMissionsGet,
 		missionsSaveCall,
 	]);
 
@@ -4994,16 +5059,15 @@ function MissionMapBody(props: {
 
 	/**
 	 * The open mission's stored contact under a click, if any: a few pixels
-	 * of slack, and the not-real ring counts, since the marks are small.
+	 * of slack, since the marks are small.
 	 */
 	const contactAt = useCallback(
 		(point: { x: number; y: number }): string | undefined => {
 			const map = mapRef.current?.getMap();
 			if (!map || !selectedMission) return undefined;
-			const layers = [
-				"c2-findings-core",
-				"c2-findings-essence-ring",
-			].filter((layer) => map.getLayer(layer));
+			const layers = ["c2-findings-core"].filter((layer) =>
+				map.getLayer(layer),
+			);
 			if (layers.length === 0) return undefined;
 			const known = getMissionContacts(selectedMission).contacts;
 			return map
@@ -6024,6 +6088,7 @@ function MissionMapBody(props: {
 		selectedMap: string;
 		missionScope: string | null;
 		shownFeatures: C2Feature[];
+		libraryFeatures: readonly C2Feature[];
 		missionAssets: typeof missionAssets;
 		requestSelect: (hit: MapHit | null) => void;
 		requestSelectionChange: (
@@ -6034,6 +6099,7 @@ function MissionMapBody(props: {
 		selectedMap: "",
 		missionScope: null,
 		shownFeatures: [],
+		libraryFeatures: [],
 		missionAssets: null,
 		requestSelect: () => {},
 		requestSelectionChange: () => {},
@@ -6043,6 +6109,7 @@ function MissionMapBody(props: {
 			selectedMap,
 			missionScope,
 			shownFeatures,
+			libraryFeatures,
 			missionAssets,
 			requestSelect,
 			requestSelectionChange,
@@ -6051,6 +6118,7 @@ function MissionMapBody(props: {
 		selectedMap,
 		missionScope,
 		shownFeatures,
+		libraryFeatures,
 		missionAssets,
 		requestSelect,
 		requestSelectionChange,
@@ -6100,6 +6168,9 @@ function MissionMapBody(props: {
 	useEffect(
 		() =>
 			subscribeAssetFocus((request) => {
+				// "Show in list" from this map's menu, or "Show on map" from a
+				// node's (handled above): neither selects here.
+				if (request.from) return;
 				const current = focusRef.current;
 				if (!current.missionScope) return;
 				if (request.missionId !== current.missionScope) return;
@@ -6119,6 +6190,154 @@ function MissionMapBody(props: {
 			}),
 		[flyToFeature, setPickedId],
 	);
+	// "Show on map" from a node's menu: the camera goes to what the node
+	// targets. Nothing is selected here: the node stays the selection.
+	useEffect(
+		() =>
+			subscribeReveal(({ item, from }) => {
+				if (from !== "graph") return;
+				const current = focusRef.current;
+				const feature =
+					item.kind === "asset" &&
+					item.missionId === current.missionScope
+						? current.missionAssets
+							? findAsset(current.missionAssets, item.id)
+							: undefined
+						: item.kind === "map-feature" &&
+							  item.map === current.selectedMap
+							? [
+									...current.shownFeatures,
+									...current.libraryFeatures,
+								].find((f) => readFeatureId(f) === item.id)
+							: undefined;
+				if (feature) flyToFeature(feature, 17);
+			}),
+		[flyToFeature],
+	);
+
+	/**
+	 * The menu of the feature under a long press or a right-click: Edit,
+	 * Add to selection, Show in list and Delete, as far as the feature and
+	 * the mode allow. Each is also a click, a checkbox or a card button; the
+	 * menu gathers them where a finger can reach them. None while Draw is
+	 * armed or a group is being moved: a press there is part of that.
+	 */
+	const featureMenuAt = useCallback(
+		(request: MenuRequest): EditorMenuState | null => {
+			const map = mapRef.current?.getMap();
+			if (!map || drawArmed || groupMoving) return null;
+			const box = map.getCanvasContainer().getBoundingClientRect();
+			const hit = pickAt({
+				x: request.clientX - box.left,
+				y: request.clientY - box.top,
+			});
+			if (!hit) return null;
+			const name =
+				(typeof hit.feature.properties?.name === "string" &&
+					hit.feature.properties.name) ||
+				hit.id;
+			const editable = !viewOnly && !hit.library;
+			const items: EditorMenuItem[] = [];
+			if (editable)
+				items.push({
+					id: "edit",
+					label: "Edit",
+					icon: <Pencil />,
+					onSelect: () => requestSelect(hit),
+				});
+			const inGroup = groupActive && groupIds.includes(hit.id);
+			const isOpenAlone = !groupActive && openEditId === hit.id;
+			if (editable && multiSelectEnabled && !isOpenAlone)
+				items.push({
+					id: "select",
+					label: inGroup
+						? "Remove from selection"
+						: "Add to selection",
+					icon: <SquareCheck />,
+					onSelect: () => requestSelectionChange([hit.id], "toggle"),
+				});
+			const assetOf =
+				missionScope && missionAssetOf(hit.id) != null
+					? missionScope
+					: null;
+			items.push({
+				id: "show-in-list",
+				label: "Show in list",
+				icon: <List />,
+				onSelect: () =>
+					requestReveal(
+						assetOf
+							? { kind: "asset", missionId: assetOf, id: hit.id }
+							: {
+									kind: "map-feature",
+									map: selectedMap,
+									id: hit.id,
+								},
+						"map",
+					),
+			});
+			if (editable)
+				items.push({
+					id: "delete",
+					label: "Delete",
+					icon: <Trash2 />,
+					destructive: true,
+					onSelect: () => requestDeleteFeature(hit.feature),
+				});
+			return {
+				clientX: request.clientX,
+				clientY: request.clientY,
+				scope: `${selectedMap}\u0000${missionScope ?? ""}\u0000${drawArmed}\u0000${viewOnly}`,
+				title: name,
+				items,
+			};
+		},
+		[
+			drawArmed,
+			groupMoving,
+			pickAt,
+			viewOnly,
+			requestSelect,
+			groupActive,
+			groupIds,
+			openEditId,
+			multiSelectEnabled,
+			requestSelectionChange,
+			missionScope,
+			missionAssetOf,
+			selectedMap,
+			requestDeleteFeature,
+		],
+	);
+	useEffect(() => {
+		mapMenuRef.current = {
+			open: (request) => {
+				const menu = featureMenuAt(request);
+				if (menu) setMapMenu(menu);
+			},
+			// A right-click on the open shape is terra-draw's: it deletes
+			// the vertex under it.
+			acceptsContextMenu: (request) => {
+				const map = mapRef.current?.getMap();
+				if (!map) return false;
+				const box = map.getCanvasContainer().getBoundingClientRect();
+				const point = {
+					x: request.clientX - box.left,
+					y: request.clientY - box.top,
+				};
+				if (shapeOpen) {
+					const lngLat = map.unproject([point.x, point.y]);
+					if (vertexAt(point, lngLat) || openShapeAt(lngLat))
+						return false;
+				}
+				return featureMenuAt(request) != null;
+			},
+		};
+	}, [featureMenuAt, shapeOpen, vertexAt, openShapeAt]);
+	// A menu does not outlive a change of map, mission or mode.
+	const menuScope = `${selectedMap}\u0000${missionScope ?? ""}\u0000${drawArmed}\u0000${viewOnly}`;
+	const shownMapMenu =
+		mapMenu && mapMenu.scope === menuScope ? mapMenu : null;
 
 	const pickedFeature = useMemo(
 		() =>
@@ -6203,8 +6422,8 @@ function MissionMapBody(props: {
 	//
 	// THE DEADLOCK THIS BREAKS — the map validated `missionConfig` raw while the
 	// editor validated `cleanMissionConfig(draft)`. JSON-Forms materializes the
-	// optional blocks as empty objects, so a draft carrying `transit: {}` failed
-	// C2's all-or-nothing transit rule HERE and passed THERE: the same mission
+	// optional blocks as empty objects, so a draft carrying a half-formed block
+	// failed C2's all-or-nothing rule HERE and passed THERE: the same mission
 	// showed as savable in the editor and permanently un-savable in the map, with
 	// an error naming a field the map has no control to fix. Both paths now
 	// validate exactly what gets sent.
@@ -7264,7 +7483,7 @@ function MissionMapBody(props: {
 					    back to the operator's configured telemetry source (the
 					    edge-feedback topic, else the mission-feedback topic). */}
 					{/* Where each robot has been (session breadcrumb) and what
-					    it is planning (Nav2 global plan, v2 trajectories only). */}
+					    it is planning (Nav2 global plan). */}
 					<BreadcrumbLayer />
 					{/* Cues, contacts and items — ONE layer, because they are
 					    one record at different support depths. Operator-placed
@@ -7306,6 +7525,10 @@ function MissionMapBody(props: {
 			</div>
 
 			{/* Destructive-action confirmation (replaces window.confirm). */}
+			<EditorContextMenu
+				menu={shownMapMenu}
+				onClose={() => setMapMenu(null)}
+			/>
 			<AlertDialog
 				open={confirmState != null}
 				onOpenChange={(open) => {
@@ -7424,6 +7647,10 @@ const MissionMapWidget: React.FC<MissionMapProps> = (props) => {
 		() => findCall(calls, C2Call.MissionsList),
 		[calls],
 	);
+	const missionsGetDef = useMemo(
+		() => findCall(calls, C2Call.MissionsGet),
+		[calls],
+	);
 	const missionsSaveDef = useMemo(
 		() => findCall(calls, C2Call.MissionsSave),
 		[calls],
@@ -7456,6 +7683,7 @@ const MissionMapWidget: React.FC<MissionMapProps> = (props) => {
 			plannerStatusDef={plannerStatusDef}
 			plannerGraphDef={plannerGraphDef}
 			missionsListDef={missionsListDef}
+			missionsGetDef={missionsGetDef}
 			missionsSaveDef={missionsSaveDef}
 			missionContactsDef={missionContactsDef}
 			feedbackTopic={props.feedbackTopic}

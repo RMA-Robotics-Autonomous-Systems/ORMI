@@ -89,7 +89,7 @@ function harness(enabled = true) {
 	const deps = {
 		enabled: () => on,
 		targets: () => buildSnapTargets([neighbour], { hidden: new Set() }),
-		tolerancePx: SNAP_TOLERANCE_PX,
+		tolerancePx: () => SNAP_TOLERANCE_PX,
 		finishDistancePx: DRAW_FINISH_DISTANCE_PX,
 		onIndicator: (indicator: SnapIndicator | null) =>
 			indicators.push(indicator),

@@ -1,11 +1,6 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 
-import {
-	MissionBehavior,
-	VEHICLE_FORMATION_LABELS,
-	VEHICLE_FORMATION_VALUES,
-	VehicleFormation,
-} from "../types/c2-types";
+import { MissionBehavior } from "../types/c2-types";
 import { validateMissionConfig } from "../types/mission-config-validation";
 import {
 	__resetMissionFeedbackStore,
@@ -132,33 +127,23 @@ describe("single sources of truth", () => {
 		expect(isVertex([Number.NaN, 2])).toBe(false);
 		expect(isVertex([Infinity, 2])).toBe(false);
 	});
-	it("formation values derive from the enum", () => {
-		expect(VEHICLE_FORMATION_VALUES).toEqual([0, 1, 2, 3, 4, 5, 6]);
-		expect(VEHICLE_FORMATION_LABELS[VehicleFormation.WEDGE]).toBe("Wedge");
-	});
-	it("the validator accepts every formation value and rejects 7", () => {
-		const base = {
+	it("a stored mission carrying the retired fields still validates", () => {
+		// `transit`, `start` and the objective's formation keys are read by
+		// nothing in the C2 any more, so an old value there must never block a
+		// save, whatever it holds.
+		const issues = validateMissionConfig({
 			mission_id: "m1",
 			behavior: MissionBehavior.NAVIGATE,
 			vehicles: ["a"],
-			objective: { geometries: [{ feature_id: "f" }] },
-		};
-		for (const v of VEHICLE_FORMATION_VALUES) {
-			const issues = validateMissionConfig({
-				...base,
-				objective: { ...base.objective, vehicle_formation: v },
-			});
-			expect(
-				issues.some((i) => i.path.includes("vehicle_formation")),
-			).toBe(false);
-		}
-		const bad = validateMissionConfig({
-			...base,
-			objective: { ...base.objective, vehicle_formation: 7 },
+			objective: {
+				geometries: [{ feature_id: "f" }],
+				vehicle_formation: 7,
+				vehicle_formation_distance: "far",
+			},
+			transit: {},
+			start: { vehicle_formation: 9 },
 		});
-		expect(bad.some((i) => i.path.includes("vehicle_formation"))).toBe(
-			true,
-		);
+		expect(issues.filter((i) => i.severity === "error")).toEqual([]);
 	});
 	it("committed = ACCEPTED/STARTED/PAUSED, defined once", () => {
 		expect(isMissionCommitted(MissionStatus.STARTED)).toBe(true);
@@ -167,14 +152,19 @@ describe("single sources of truth", () => {
 });
 
 describe("POST /missions now REPLACES — the map's save body is complete", () => {
-	it("keeps every stored field it does not own, and drops Mongo's _id", () => {
+	it("keeps every stored field it does not own, drops Mongo's _id and the retired fields", () => {
 		const fresh = {
 			_id: "abc",
 			mission_id: "m1",
 			behavior: 0,
 			vehicles: [],
-			objective: { geometries: [], arrival_time: { target: "t" } },
+			objective: {
+				geometries: [],
+				arrival_time: { target: "t" },
+				vehicle_formation: 2,
+			},
 			transit: { desired_vehicle_constraints: { max_speed: 2 } },
+			start: { geometry: { feature_id: "s" } },
 			some_backend_field: 42,
 		};
 		const body = cleanMissionConfig(
@@ -193,12 +183,12 @@ describe("POST /missions now REPLACES — the map's save body is complete", () =
 		) as unknown as Record<string, unknown>;
 		expect(body._id).toBeUndefined();
 		expect(body.some_backend_field).toBe(42);
-		expect(
-			(body.transit as Record<string, unknown>)
-				.desired_vehicle_constraints,
-		).toBeDefined();
-		expect(
-			(body.objective as Record<string, unknown>).arrival_time,
-		).toBeDefined();
+		// The save replaces the stored document, so a mission stored before
+		// the retired fields were removed loses them on its next save.
+		expect("transit" in body).toBe(false);
+		expect("start" in body).toBe(false);
+		const objective = body.objective as Record<string, unknown>;
+		expect("vehicle_formation" in objective).toBe(false);
+		expect(objective.arrival_time).toBeDefined();
 	});
 });

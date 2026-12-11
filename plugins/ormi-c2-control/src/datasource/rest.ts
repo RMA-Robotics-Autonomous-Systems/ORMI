@@ -8,7 +8,7 @@ import type {
 
 import { C2ControlSettings } from "../types/c2-types";
 import { applyC2Auth, findC2CallSpec } from "./remote-calls";
-import { interpretC2Response } from "./response";
+import { interpretC2Response, interpretDocumentRead } from "./response";
 
 /**
  * The C2 transport boundary: the **only** place `fetch` to the C2 backends
@@ -23,9 +23,8 @@ import { interpretC2Response } from "./response";
  *     to `0` and no call site passed options, so a black-holed backend left
  *     `useAsyncAction`'s latch engaged and every button in the widget disabled
  *     for as long as the socket hung.
- *  2. **Auth.** The optional bearer token is attached to every `:5001`
- *     (`command`-scope) call and to every `:5000` mutation; `:5000` GETs stay
- *     bare (see {@link applyC2Auth}).
+ *  2. **Auth.** The optional bearer token is attached to every call on both
+ *     surfaces, reads included (see {@link applyC2Auth}).
  *  3. **Both backend generations.** Success/failure and the error message are
  *     decided by {@link interpretC2Response}, which reads plain-text bodies with
  *     HTTP 200 (today's C2) and structured JSON bodies with proper 4xx (the C2
@@ -131,7 +130,34 @@ export function executeC2Call(
 				text,
 				data,
 				spec.scope,
+				request,
 			);
+			if (spec.documentRead) {
+				const read = interpretDocumentRead(
+					res.status,
+					data,
+					outcome,
+					String(request?.mission_id ?? ""),
+				);
+				const readStatus: RemoteCallStatus = read.success
+					? "succeeded"
+					: "failed";
+				setStatus(readStatus);
+				return read.success
+					? {
+							success: true,
+							data: read.data,
+							duration: Date.now() - start,
+							status: readStatus,
+						}
+					: {
+							success: false,
+							data,
+							error: read.error,
+							duration: Date.now() - start,
+							status: readStatus,
+						};
+			}
 			const status: RemoteCallStatus = outcome.success
 				? "succeeded"
 				: "failed";

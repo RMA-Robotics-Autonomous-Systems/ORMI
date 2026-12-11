@@ -39,10 +39,20 @@ Playwright is pinned to `1.65.0`, whose Chromium build (1254) is the one in
 
 - **The C2.** `c2/fake-c2.ts` is an in-memory Mission Control (maps, features,
   the `missions` collection with its `:graph` / `:assets` documents, seeded with
-  `seedMissionDocument`, vehicles, planner) routed with `page.route` on two hosts under
-  `.invalid`, which never resolve. The datasource carries a fake token. A request
-  to a C2 path the fake does not implement is answered 501 and fails the spec by
-  name. No request ever reaches a real C2, or a robot linked to one.
+  `seedMissionDocument`, vehicles, planner) and the command route
+  (`POST /mission_control`: `initialize`, `change_status`), routed with
+  `page.route` on two hosts under `.invalid`, which never resolve. It answers the
+  contract of the current MAF C2 (#63, #168, #182), codes and error bodies
+  included: mission ids are UUIDs (`seedMissionDocument` throws on any other),
+  `GET /missions/:mission_id` reads one document, `initialize` takes exactly
+  `action`, `mission_id`, `graph_ref` (`<mission_id>:graph`) and `vehicles`, and
+  a duplicate `feature_id` or a map name whose slug exists is a 409. The
+  datasource carries a fake token, which both services want on every request
+  but `GET /health`; a request without it is answered 401 and recorded in
+  `fake.unauthorized`. A request to a C2 path the fake does not implement is
+  answered 501 and recorded in `fake.unhandled`. The specs assert both lists are
+  empty, so either fails the spec by name. No request ever reaches a real C2, or
+  a robot linked to one.
 - **A refused request.** `fake.failNext(method, path, { status, message })`
   answers the next matching request with an error (500 by default) and
   leaves the store unchanged; the request is still recorded. Later matching

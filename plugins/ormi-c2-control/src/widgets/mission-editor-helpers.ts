@@ -2,6 +2,7 @@ import {
 	MissionBehavior,
 	MissionConfig,
 	MissionGeometry,
+	withoutRetiredMissionFields,
 } from "../types/c2-types";
 import { generateMissionId } from "./mission-list";
 
@@ -171,7 +172,7 @@ export function hydrateMissionDraft(raw: unknown): MissionDraft {
 
 /**
  * Structural-equality check for the advanced (deep-optional) slice fed to
- * JSON-Forms (`arrival_time` / `transit` / `start`).
+ * JSON-Forms (`arrival_time`).
  *
  * JSON-Forms fires `onChange` on mount with the data it was handed, so the
  * editor must NOT treat that echo as an operator edit (it would falsely mark a
@@ -350,11 +351,12 @@ export function drawShapeToMode(shape: DrawShape): DrawGeometryMode {
  * ## What `fresh` is still for
  *
  * The draft is not a superset of what the server holds. A field the backend
- * added after the draft was loaded — and the `transit` / `start` /
- * `arrival_time` blocks, which have no UI at all right now — exists only in
- * `fresh`, and a save that sent the draft alone would delete it. So `fresh` is
- * the base and the draft is layered on top, top level and inside `objective`,
- * which keeps every unknown stored field verbatim.
+ * added after the draft was loaded — and the `arrival_time` block, which has
+ * no UI at all right now — exists only in `fresh`, and a save that sent the
+ * draft alone would delete it. So `fresh` is the base and the draft is layered
+ * on top, top level and inside `objective`, which keeps every unknown stored
+ * field verbatim. The retired `transit` / `start` / formation keys are the one
+ * exception, and they are dropped by {@link cleanMissionConfig}, not here.
  *
  * `name` is the one normalised value: a blank / whitespace-only draft name
  * never blanks the stored one.
@@ -386,8 +388,8 @@ export function mergeStoredMission(
  *
  * ⚠ This is deliberately NOT the narrow `missionOwnedFieldsSignature` it
  * replaced. That one fingerprinted only the four fields the map claimed,
- * because the map's write touched only those and an edit to `transit` was
- * therefore not a conflict. The save now persists the WHOLE draft
+ * because the map's write touched only those and an edit to any other field
+ * was therefore not a conflict. The save now persists the WHOLE draft
  * ({@link mergeStoredMission}), so every field of it is in flight and every
  * field of it can be raced. Narrowing the signature while widening the write is
  * exactly how a concurrent edit gets silently overwritten — the guard has to
@@ -438,9 +440,8 @@ export function missionContentEquals(
 }
 
 /**
- * Shallow-merge a partial top-level patch into the draft (name/behavior/optional
- * blocks). The embedded JSON-Forms sections write whole sub-objects (e.g.
- * `transit`, `start`) through this.
+ * Shallow-merge a partial top-level patch into the draft (name, behavior and
+ * the like).
  *
  * @param draft - The current draft.
  * @param patch - Partial top-level fields to overlay.
@@ -477,18 +478,21 @@ function pruneEmpty(value: unknown): unknown {
 
 /**
  * Return a submission-ready copy of the draft with **empty optional blocks
- * pruned away**.
+ * pruned away** and the **retired fields dropped**.
  *
  * JSON-Forms materializes a parent object as soon as any nested field is
- * touched, so editing one field can leave behind `transit: {}` or
- * `arrival_time: { earliest: "" }`. Those half-formed blocks trip the C2
- * all-or-nothing rules (a present `transit` requires
- * `desired_vehicle_constraints`; a present `MissionTime` requires all three
- * bounds), surfacing errors the operator never intended. Pruning the optional
- * blocks (`objective.arrival_time`, `transit`, `start`) means a block only
- * counts as "present" once it holds real data — so a genuinely partial block
- * still errors (correctly guiding the operator to complete it), while an empty
- * one simply disappears.
+ * touched, so editing one field can leave behind
+ * `arrival_time: { earliest: "" }`. That half-formed block trips the C2
+ * all-or-nothing rule (a present `MissionTime` requires all three bounds),
+ * surfacing errors the operator never intended. Pruning `objective.arrival_time`
+ * means it only counts as "present" once it holds real data, so a genuinely
+ * partial block still errors while an empty one simply disappears.
+ *
+ * The retired keys (`start`, `transit`, `objective.vehicle_formation`,
+ * `objective.vehicle_formation_distance`; see `RETIRED_MISSION_KEYS`) are
+ * dropped outright. Nothing in the C2 reads them, and a mission stored before
+ * their removal still carries them: every save and submit goes through here,
+ * so its next save writes the mission without them.
  *
  * Required fields are never pruned: `mission_id`, `name`, `behavior`,
  * `vehicles`, and `objective.geometries` are preserved verbatim (even an empty
@@ -498,22 +502,14 @@ function pruneEmpty(value: unknown): unknown {
  * @returns A cleaned {@link MissionDraft} for validation + save.
  */
 export function cleanMissionConfig(draft: MissionDraft): MissionDraft {
-	const next: MissionDraft = { ...draft };
+	const next: MissionDraft = withoutRetiredMissionFields(draft);
 
 	// objective: keep geometries (required); prune the optional arrival_time.
-	const objective: Record<string, unknown> = { ...draft.objective };
+	const objective: Record<string, unknown> = { ...next.objective };
 	const arrival = pruneEmpty(objective.arrival_time);
 	if (arrival === undefined) delete objective.arrival_time;
 	else objective.arrival_time = arrival;
 	next.objective = objective as unknown as MissionDraft["objective"];
-
-	// transit / start are wholly optional — drop them when they prune to nothing.
-	const mutable = next as unknown as Record<string, unknown>;
-	for (const key of ["transit", "start"] as const) {
-		const pruned = pruneEmpty(draft[key]);
-		if (pruned === undefined) delete mutable[key];
-		else mutable[key] = pruned;
-	}
 
 	return next;
 }

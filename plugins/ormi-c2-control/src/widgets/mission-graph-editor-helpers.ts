@@ -21,8 +21,9 @@ import type {
 	MissionStatus,
 } from "../types/c2-types";
 import type {
+	ProgramChain,
+	ProgramChainStep,
 	ProgramGateCondition,
-	ProgramProgress,
 	ProgramStepState,
 } from "../types/mission-feedback";
 import {
@@ -30,7 +31,6 @@ import {
 	emptyMissionGraph,
 	freshGraphId,
 	graphCompiles,
-	graphDocId,
 	isOutdatedGraphDocument,
 	normalizeCondition,
 	readGraphDocument,
@@ -518,7 +518,7 @@ export type StoredGraphLoad =
 	{ kind: "graph"; graph: MissionGraph } | { kind: "outdated" };
 
 /**
- * Read a mission's graph out of a `c2.missions.list` payload.
+ * Read a mission's stored graph document (from `c2.missions.get`).
  *
  * Three outcomes collapse to two: a document this build reads is that graph, no
  * document at all is an empty canvas (the normal state of a mission nobody has
@@ -528,31 +528,18 @@ export type StoredGraphLoad =
  * allocation: an empty one written into the draft clears `vehicles` and
  * `objective.geometries`, and the next Save persists the loss.
  *
- * @param missionId - The mission whose graph is wanted.
- * @param data - The raw `c2.missions.list` response.
+ * A FAILED read never reaches here: the caller reports it rather than loading
+ * an empty canvas for a graph that may well exist.
+ *
+ * @param document - The stored `"<mission_id>:graph"` document, or null when
+ *   the C2 holds none (`404`).
  * @returns The graph to load, or `outdated`.
  */
-export function readStoredGraph(
-	missionId: string,
-	data: unknown,
-): StoredGraphLoad {
-	const raw = data as { missions?: unknown[] } | unknown[] | null;
-	const list = Array.isArray(raw)
-		? raw
-		: Array.isArray(raw?.missions)
-			? raw.missions
-			: [];
-	const wanted = graphDocId(missionId);
-	const found = list.find(
-		(entry) =>
-			entry != null &&
-			typeof entry === "object" &&
-			(entry as { mission_id?: unknown }).mission_id === wanted,
-	);
-	if (isOutdatedGraphDocument(found)) return { kind: "outdated" };
+export function readStoredGraph(document: unknown): StoredGraphLoad {
+	if (isOutdatedGraphDocument(document)) return { kind: "outdated" };
 	return {
 		kind: "graph",
-		graph: readGraphDocument(found) ?? emptyMissionGraph(),
+		graph: readGraphDocument(document) ?? emptyMissionGraph(),
 	};
 }
 
@@ -773,7 +760,7 @@ export function resolveGraphDraftWrite(
 }
 
 // ============================================================================
-// Live progress: where each agent is in its chain
+// Live progress: where each chain is
 // ============================================================================
 
 /** How a node is drawn while the mission runs. */
@@ -798,7 +785,7 @@ const STATE_WORD: Record<ProgramStepState, string> = {
 };
 
 /** "2 of 3 contacts taken · sweep done" for an On contact node. */
-function listeningText(p: ProgramProgress): string {
+function listeningText(p: ProgramChain): string {
 	const l = p.listening;
 	if (!l) return "listening";
 	const found = `${l.taken} of ${l.found} contact${l.found === 1 ? "" : "s"} taken`;
@@ -813,31 +800,35 @@ function listeningText(p: ProgramProgress): string {
  * longer exists is simply not drawn. The steps the fog reports done (at least
  * once: a contact loop runs its steps again) are done with their gates; the
  * current step and its gate carry the live state; an On contact node shows
- * how many contacts it took; agent nodes carry the state.
+ * how many contacts it took; the agent nodes of a chain's agents carry the
+ * chain's state.
  *
  * @param agentNodes - `agent_id → agent node ids` in the graph.
- * @param program - `MissionFeedback.program`.
+ * @param program - `MissionFeedback.program`, one entry per chain.
  * @param nodeLabels - Graph node id → caption, for a `done` a gate waits on.
  * @returns `node id → mark`.
  */
 export function programMarks(
 	agentNodes: ReadonlyMap<string, readonly string[]>,
-	program: Readonly<Record<string, ProgramProgress>> | undefined,
+	program: readonly ProgramChain[] | undefined,
 	nodeLabels: Readonly<Record<string, string>> = {},
 ): Map<string, RunMark> {
 	const marks = new Map<string, RunMark>();
 	if (!program) return marks;
-	for (const [agentId, p] of Object.entries(program)) {
-		for (const nodeId of agentNodes.get(agentId) ?? []) {
-			marks.set(nodeId, {
-				tone: toneOf(p.state),
-				text:
-					p.state === "LISTENING"
-						? listeningText(p)
-						: p.contact
-							? `at a contact · ${STATE_WORD[p.state]}`
-							: STATE_WORD[p.state],
-			});
+	for (const p of program) {
+		const agentMark: RunMark = {
+			tone: toneOf(p.state),
+			text:
+				p.state === "LISTENING"
+					? listeningText(p)
+					: p.contact
+						? `at a contact · ${STATE_WORD[p.state]}`
+						: STATE_WORD[p.state],
+		};
+		for (const agentId of p.agents) {
+			for (const nodeId of agentNodes.get(agentId) ?? []) {
+				marks.set(nodeId, agentMark);
+			}
 		}
 		for (const step of p.steps) {
 			if (!p.done_steps.includes(step.step_id)) continue;
@@ -894,7 +885,7 @@ export function programMarks(
  */
 function markPassedGate(
 	marks: Map<string, RunMark>,
-	step: ProgramProgress["steps"][number],
+	step: ProgramChainStep,
 ): void {
 	if (step.wait_node) {
 		marks.set(step.wait_node, { tone: "done", text: "let go" });
@@ -906,9 +897,12 @@ function markPassedGate(
 	}
 }
 
-/** Where one agent is, as the mission feedback lists it. */
-export interface AgentPosition {
-	agentId: string;
+/** Where one chain is, as the mission feedback lists it. */
+export interface ChainPosition {
+	/** The chain's index in the program. */
+	chain: number;
+	/** The agents running it. */
+	agentIds: string[];
 	/** The graph node of its current step (the last one once done). */
 	stepId: string;
 	tone: RunTone;
@@ -919,21 +913,22 @@ export interface AgentPosition {
 }
 
 /**
- * One line per agent: which graph node it is at, and in what state. Node
- * captions come from the graph when it is loaded, else the node id is shown.
+ * One line per chain: which graph node its agents are at, and in what state.
+ * Node captions come from the graph when it is loaded, else the node id is
+ * shown.
  *
- * @param program - `MissionFeedback.program`.
+ * @param program - `MissionFeedback.program`, one entry per chain.
  * @param nodeLabels - Graph node id → caption, when the graph is loaded.
- * @returns One entry per agent, in the fog's chain order.
+ * @returns One entry per chain, in the fog's chain order.
  */
-export function agentPositions(
-	program: Readonly<Record<string, ProgramProgress>> | undefined,
+export function chainPositions(
+	program: readonly ProgramChain[] | undefined,
 	nodeLabels: Readonly<Record<string, string>> = {},
-): AgentPosition[] {
+): ChainPosition[] {
 	if (!program) return [];
-	return Object.entries(program)
-		.sort(([, a], [, b]) => a.chain - b.chain)
-		.map(([agentId, p]) => {
+	return [...program]
+		.sort((a, b) => a.chain - b.chain)
+		.map((p) => {
 			const caption = nodeLabels[p.step_id] || p.step_id || "n/a";
 			const text =
 				p.state === "DONE"
@@ -948,7 +943,8 @@ export function agentPositions(
 						)
 					: [];
 			return {
-				agentId,
+				chain: p.chain,
+				agentIds: p.agents,
 				stepId: p.step_id,
 				tone: toneOf(p.state),
 				text,

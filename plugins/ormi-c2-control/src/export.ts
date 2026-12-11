@@ -98,12 +98,13 @@ export const datasourceDefinition = {
 			},
 			// Optional against the old (unauthenticated) backend, required by
 			// the new one. Blank sends nothing, so the old backend is
-			// unaffected. Sent on every :5001 request and every :5000 mutation
-			// (never on a :5000 GET) — see `datasource/remote-calls.ts` →
-			// `requiresC2Auth`.
+			// unaffected. One token for both servers: sent on every :5001 and
+			// every :5000 request, reads included — see
+			// `datasource/remote-calls.ts` → `requiresC2Auth`. The key keeps
+			// its historical name so stored settings still resolve.
 			missionControlToken: {
 				type: "string",
-				title: "Mission Control auth token (optional)",
+				title: "C2 auth token (optional)",
 				// A bearer credential: rendered masked (`SecretInput`). The
 				// value still lives in the settings and round-trips into edits.
 				writeOnly: true,

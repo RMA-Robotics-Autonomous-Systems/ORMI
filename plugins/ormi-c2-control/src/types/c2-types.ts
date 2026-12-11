@@ -47,44 +47,6 @@ export enum MissionBehavior {
 // Mission definition (the payload submitted to :5001 initialize)
 // ============================================================================
 
-/** Vehicle formation (C2 `Formation` enum). */
-export enum VehicleFormation {
-	NONE = 0,
-	COLUMN = 1,
-	LINE = 2,
-	WEDGE = 3,
-	VEE = 4,
-	LEFT_FLANK = 5,
-	RIGHT_FLANK = 6,
-}
-
-/**
- * Display labels for {@link VehicleFormation} — the SINGLE source for the 0–6
- * set.
- *
- * The range used to be restated three times (this enum, the JSON-Forms `oneOf`
- * in `types/mission-config-schema.ts`, and a `FORMATION_MIN`/`FORMATION_MAX`
- * pair in `types/mission-config-validation.ts`), so widening the C2 enum meant
- * finding all three. Both of those now derive from this map via
- * {@link VEHICLE_FORMATION_VALUES}.
- */
-export const VEHICLE_FORMATION_LABELS: Record<VehicleFormation, string> = {
-	[VehicleFormation.NONE]: "None",
-	[VehicleFormation.COLUMN]: "Column",
-	[VehicleFormation.LINE]: "Line",
-	[VehicleFormation.WEDGE]: "Wedge",
-	[VehicleFormation.VEE]: "Vee",
-	[VehicleFormation.LEFT_FLANK]: "Left flank",
-	[VehicleFormation.RIGHT_FLANK]: "Right flank",
-};
-
-/** Every valid {@link VehicleFormation} numeric value, ascending. */
-export const VEHICLE_FORMATION_VALUES: VehicleFormation[] = Object.keys(
-	VEHICLE_FORMATION_LABELS,
-)
-	.map(Number)
-	.sort((a, b) => a - b) as VehicleFormation[];
-
 /**
  * A point/window in time. When present in a config, all three fields are
  * required ISO-8601 date-time strings (the validator enforces this; C2 crashes
@@ -106,36 +68,12 @@ export interface MissionGeometry {
 	feature_id?: string;
 }
 
-/**
- * Per-vehicle kinematic constraints (C2 `VehicleDesiredConstraints`). All fields
- * are optional numbers in the C2 contract; the validator additionally requires
- * `max_speed > 0` and accel/decel/jerk ≥ 0 when present.
- */
-export interface VehicleDesiredConstraints {
-	max_speed?: number;
-	max_acceleration?: number;
-	max_jerk?: number;
-	max_deceleration?: number;
-	max_straight_slope?: number;
-	max_side_slope?: number;
-}
-
-/** Transit-leg optimization weights (C2 `MissionOptimalization`). */
-export interface MissionOptimalization {
-	visibility?: number;
-	energy?: number;
-	/** Must be within 0..100 when present. */
-	road_usage?: number;
-}
-
 /** Mission objective (C2 `MissionObjective`). */
 export interface MissionObjective {
 	geometries: MissionGeometry[];
 	arrival_time?: MissionTime;
 	minimum_distance?: number;
 	maximum_distance?: number;
-	vehicle_formation?: VehicleFormation;
-	vehicle_formation_distance?: number;
 	/** At least [yaw, pitch, roll]. */
 	vehicle_orientation?: number[];
 	/**
@@ -150,28 +88,6 @@ export interface MissionObjective {
 	maximize_coverage_distances?: number[];
 }
 
-/** Mission start conditions (C2 `MissionStart`). */
-export interface MissionStart {
-	geometry: MissionGeometry;
-	tolerance_distance?: number;
-	vehicle_formation?: VehicleFormation;
-	vehicle_formation_distances?: number;
-	vehicle_orientation?: number[];
-	maximize_coverage?: boolean;
-	start_time?: MissionTime;
-}
-
-/** Mission transit-leg config (C2 `MissionTransit`). */
-export interface MissionTransit {
-	/** Required when a transit block is present (C2 crashes otherwise). */
-	desired_vehicle_constraints?: VehicleDesiredConstraints;
-	geofence?: MissionGeometry;
-	geofence_maximum_coverage?: boolean;
-	vehicle_formation?: VehicleFormation;
-	vehicle_formation_distance?: number;
-	optimalization?: MissionOptimalization;
-}
-
 /** Mission configuration object (serialized to a JSON string when submitted). */
 export interface MissionConfig {
 	/** Optional; if present must be a string (C2 crashes on a non-string). */
@@ -182,8 +98,49 @@ export interface MissionConfig {
 	objective: MissionObjective;
 	/** Agent ids allocated to the mission (non-empty list of strings). */
 	vehicles: string[];
-	start?: MissionStart;
-	transit?: MissionTransit;
+}
+
+/**
+ * Keys an older build stored on a mission and nothing reads any more.
+ *
+ * The C2 initializes a mission from `{ mission_id, graph_ref, vehicles }`
+ * alone; speed is capped by each robot's own `vehicle.max_speed` and behaviour
+ * comes from the graph. The fog, planner and edge code read none of the
+ * transit/start vehicle constraints, formation or optimisation fields, and the
+ * database server only stores them. {@link withoutRetiredMissionFields} drops
+ * them, so the next save of a mission written before their removal stops
+ * carrying them.
+ */
+export const RETIRED_MISSION_KEYS = ["start", "transit"] as const;
+
+/** Objective keys an older build stored and nothing reads any more. */
+export const RETIRED_OBJECTIVE_KEYS = [
+	"vehicle_formation",
+	"vehicle_formation_distance",
+] as const;
+
+/**
+ * A copy of a stored mission object without the {@link RETIRED_MISSION_KEYS}
+ * and {@link RETIRED_OBJECTIVE_KEYS}. Every other field, known or not, is kept
+ * verbatim; the input is not mutated.
+ *
+ * @param mission - A stored mission or draft (any shape).
+ * @returns The same mission without the retired keys.
+ */
+export function withoutRetiredMissionFields<T extends object>(mission: T): T {
+	const next = { ...mission } as Record<string, unknown>;
+	for (const key of RETIRED_MISSION_KEYS) delete next[key];
+	const objective = next.objective;
+	if (
+		objective &&
+		typeof objective === "object" &&
+		!Array.isArray(objective)
+	) {
+		const kept = { ...(objective as Record<string, unknown>) };
+		for (const key of RETIRED_OBJECTIVE_KEYS) delete kept[key];
+		next.objective = kept;
+	}
+	return next as T;
 }
 
 // ============================================================================
@@ -230,11 +187,11 @@ export interface C2ControlSettings extends DatasourceProviderSettings {
 	 *
 	 * The old backend is unauthenticated; the new one fails closed and requires
 	 * a token. Leave it blank against an unauthenticated C2 (nothing is sent, so
-	 * the old backend is unaffected), fill it in when the new one lands. It is
-	 * sent on EVERY `:5001` (`missionControlUrl`) request and on every `:5000`
-	 * (`dbUrl`) mutation — POST/PUT/PATCH/DELETE. `:5000` reads (GET) never
-	 * carry it, so the read path is not preflighted for a credential the server
-	 * does not check there.
+	 * the old backend is unaffected). One token for both servers: it is sent on
+	 * EVERY `:5001` (`missionControlUrl`) and EVERY `:5000` (`dbUrl`) request,
+	 * reads included (MAF #168 closed `:5000`'s GETs; only `/health` is open).
+	 * The name predates the second surface and is kept so stored settings
+	 * still resolve.
 	 *
 	 * See `datasource/remote-calls.ts` → `applyC2Auth` / `requiresC2Auth` for
 	 * the exact rule and headers.

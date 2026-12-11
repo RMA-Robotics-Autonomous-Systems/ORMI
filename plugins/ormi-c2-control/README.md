@@ -31,7 +31,10 @@ mission so the control panel and the mission feedback stay aligned.
 Both the **Mission Map** and the **Mission Editor** save by re-fetching
 the stored mission config and merging only the slice each editor owns (the map
 owns `objective.geometries` / `vehicles` / `behavior` / `name`; the editor also owns the
-advanced `transit` / `start` / `arrival_time` blocks). Concurrent edits to the
+advanced `arrival_time` block). The `transit` and `start` blocks (vehicle
+constraints, formation, optimisation) and the objective's formation keys are
+gone: nothing in the C2 reads them, and a save drops them from a mission stored
+before their removal. Concurrent edits to the
 **same** field are last-writer-wins by design; the merge keeps each editor from
 clobbering the other's untouched fields.
 
@@ -220,8 +223,9 @@ UI shows the plan only and claims no progress.
 - **Map** (Mission Map): routes split into done (grey) / remaining at
   `current_waypoint_index`, the next waypoint ringed and labelled, the Nav2
   global plan of the selected mission's robots from
-  `{namespace}/edge/multi_robot/autonomy_trajectory` (v2 `EPSG:4326` payload
-  only; the legacy metric one is ignored; drawn only while the mission is
+  `{namespace}/edge/multi_robot/autonomy_trajectory`
+  (`autonomy_msgs/msg/AutonomyTrajectory`, `points[]` of
+  `geographic_msgs/GeoPoint`; drawn only while the mission is
   STARTED and dropped once the last plan is older than 5 s —
   `state/trajectory-store.ts`), and a session breadcrumb per robot
   from its localization (~0.5 m spacing, capped; `state/breadcrumb-store.ts`).

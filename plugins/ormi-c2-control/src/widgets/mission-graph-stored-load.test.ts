@@ -57,40 +57,31 @@ function outdatedDocument() {
 
 describe("readStoredGraph", () => {
 	it("reads a document of this schema version back", () => {
-		const load = readStoredGraph(MISSION, {
-			missions: [buildGraphDocument(MISSION, authoredGraph())],
-		});
+		const load = readStoredGraph(
+			buildGraphDocument(MISSION, authoredGraph()),
+		);
 		expect(load.kind).toBe("graph");
 		if (load.kind !== "graph") return;
 		expect(load.graph.nodes.map((node) => node.id)).toEqual(["a1"]);
 	});
 
 	it("reports an outdated document as outdated, NOT as an empty graph", () => {
-		const load = readStoredGraph(MISSION, {
-			missions: [outdatedDocument()],
-		});
+		const load = readStoredGraph(outdatedDocument());
 		expect(load.kind).toBe("outdated");
 		// The union is the point: there is no `.graph` to reach for.
 		expect("graph" in load).toBe(false);
 	});
 
-	it("gives a mission with no graph document an empty canvas", () => {
-		const load = readStoredGraph(MISSION, { missions: [] });
+	it("gives a mission with no graph document (a 404) an empty canvas", () => {
+		const load = readStoredGraph(null);
 		expect(load).toEqual({ kind: "graph", graph: emptyMissionGraph() });
 	});
 
-	it("accepts a bare array payload as well as a { missions } envelope", () => {
-		expect(readStoredGraph(MISSION, [outdatedDocument()]).kind).toBe(
-			"outdated",
-		);
-		expect(readStoredGraph(MISSION, null).kind).toBe("graph");
-	});
-
-	it("does not confuse another mission's graph document with this one", () => {
-		const load = readStoredGraph(MISSION, {
-			missions: [buildGraphDocument("other", authoredGraph())],
+	it("reads a document that is not a graph as an empty canvas", () => {
+		expect(readStoredGraph({ mission_id: MISSION, name: "x" })).toEqual({
+			kind: "graph",
+			graph: emptyMissionGraph(),
 		});
-		expect(load).toEqual({ kind: "graph", graph: emptyMissionGraph() });
 	});
 });
 

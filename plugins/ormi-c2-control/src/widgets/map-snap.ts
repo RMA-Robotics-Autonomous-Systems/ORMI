@@ -456,8 +456,8 @@ export interface SnapHookDeps {
 	enabled: () => boolean;
 	/** The other features' targets, current. */
 	targets: () => readonly SnapTarget[];
-	/** Snap tolerance in screen pixels. */
-	tolerancePx: number;
+	/** Snap tolerance in screen pixels, current (it grows under a finger). */
+	tolerancePx: () => number;
 	/** The draw modes' finish distance (never snapped over). */
 	finishDistancePx: number;
 	/** Where the hook is installed: a draw mode, or the select mode's drag. */
@@ -514,17 +514,14 @@ export function createSnapHook(deps: SnapHookDeps): SnapHook {
 				)
 			: null;
 		const others = deps.targets();
+		const tolerancePx = deps.tolerancePx();
 		const result = findSnap({
 			pointer,
 			targets: own ? [...others, own] : others,
-			tolerancePx: deps.tolerancePx,
+			tolerancePx,
 			project,
 			unproject,
-			searchBounds: pointerSearchBounds(
-				pointer,
-				deps.tolerancePx,
-				unproject,
-			),
+			searchBounds: pointerSearchBounds(pointer, tolerancePx, unproject),
 		});
 		deps.onIndicator(snapIndicatorOf(result));
 		return result ? [result.position[0], result.position[1]] : undefined;

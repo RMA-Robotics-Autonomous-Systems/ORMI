@@ -7,62 +7,48 @@ import {
 } from "./robot-track";
 
 describe("parseAutonomyTrajectory", () => {
-	const v2 = {
-		version: 2,
-		crs: "EPSG:4326",
-		order: "lonlat",
-		points: [
-			[4.39, 50.84],
-			[4.391, 50.841],
-		],
-	};
+	/** A `geographic_msgs/GeoPoint` as rosbridge delivers it (NaN altitude → null). */
+	const geo = (longitude: unknown, latitude: unknown) => ({
+		latitude,
+		longitude,
+		altitude: null,
+	});
 
-	it("reads a v2 payload from the ROS message", () => {
+	/** An `autonomy_msgs/msg/AutonomyTrajectory` as rosbridge delivers it. */
+	const msg = (points: unknown[]) => ({
+		autonomy_objective_id: {
+			uuid: [
+				18, 52, 86, 120, 154, 188, 222, 240, 17, 34, 51, 68, 85, 102,
+				119, 136,
+			],
+		},
+		points,
+	});
+
+	it("reads points as [longitude, latitude] in driving order", () => {
 		expect(
-			parseAutonomyTrajectory({ trajectory: JSON.stringify(v2) }),
+			parseAutonomyTrajectory(
+				msg([
+					geo(4.39, 50.84),
+					geo(4.3905, 50.8405),
+					geo(4.391, 50.841),
+				]),
+			),
 		).toEqual([
 			[4.39, 50.84],
+			[4.3905, 50.8405],
 			[4.391, 50.841],
 		]);
 	});
 
-	it("reads the bare JSON string and the parsed object", () => {
-		expect(parseAutonomyTrajectory(JSON.stringify(v2))).toHaveLength(2);
-		expect(parseAutonomyTrajectory(v2)).toHaveLength(2);
-	});
-
-	it("ignores the legacy metric format", () => {
+	it("ignores altitude, whether NaN, null or a number", () => {
 		expect(
-			parseAutonomyTrajectory({
-				trajectory: JSON.stringify({
-					frame_id: "map",
-					points: [
-						[12.5, -3.2],
-						[13.1, -2.9],
-					],
-				}),
-			}),
-		).toBeNull();
-	});
-
-	it("rejects another CRS, an unknown order, and junk", () => {
-		expect(parseAutonomyTrajectory({ ...v2, crs: "EPSG:3857" })).toBeNull();
-		expect(parseAutonomyTrajectory({ ...v2, order: "xy" })).toBeNull();
-		expect(parseAutonomyTrajectory({ trajectory: "{nope" })).toBeNull();
-		expect(parseAutonomyTrajectory(null)).toBeNull();
-		expect(parseAutonomyTrajectory({ trajectory: "" })).toBeNull();
-	});
-
-	it("swaps an explicit latlon order", () => {
-		expect(
-			parseAutonomyTrajectory({
-				...v2,
-				order: "latlon",
-				points: [
-					[50.84, 4.39],
-					[50.841, 4.391],
-				],
-			}),
+			parseAutonomyTrajectory(
+				msg([
+					{ latitude: 50.84, longitude: 4.39, altitude: Number.NaN },
+					{ latitude: 50.841, longitude: 4.391, altitude: 12.5 },
+				]),
+			),
 		).toEqual([
 			[4.39, 50.84],
 			[4.391, 50.841],
@@ -71,21 +57,32 @@ describe("parseAutonomyTrajectory", () => {
 
 	it("drops invalid points and needs two valid ones", () => {
 		expect(
-			parseAutonomyTrajectory({
-				...v2,
-				points: [[4.39, 50.84], [200, 50], ["a", 1], [4.391]],
-			}),
+			parseAutonomyTrajectory(
+				msg([
+					geo(4.39, 50.84),
+					geo(200, 50),
+					geo("4.391", 50.841),
+					geo(4.391, Number.NaN),
+					null,
+					[4.391, 50.841],
+				]),
+			),
 		).toBeNull();
 		expect(
-			parseAutonomyTrajectory({
-				...v2,
-				points: [
-					[4.39, 50.84],
-					[200, 50],
-					[4.391, 50.841],
-				],
-			}),
-		).toHaveLength(2);
+			parseAutonomyTrajectory(
+				msg([geo(4.39, 50.84), geo(4.39, 95), geo(4.391, 50.841)]),
+			),
+		).toEqual([
+			[4.39, 50.84],
+			[4.391, 50.841],
+		]);
+	});
+
+	it("returns null for an empty plan and for junk", () => {
+		expect(parseAutonomyTrajectory(msg([]))).toBeNull();
+		expect(parseAutonomyTrajectory(null)).toBeNull();
+		expect(parseAutonomyTrajectory("[]")).toBeNull();
+		expect(parseAutonomyTrajectory({ points: "nope" })).toBeNull();
 	});
 });
 

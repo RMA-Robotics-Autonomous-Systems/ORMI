@@ -27,7 +27,7 @@ import {
  *
  *  - **Both panels validate the same object.** The map used to validate the RAW
  *    draft while the editor validated the CLEANED one, so a draft carrying
- *    `transit: {}` was savable in one widget and permanently blocked in the
+ *    a half-formed optional block was savable in one widget and permanently blocked in the
  *    other, with an error naming a field the map has no control to fix.
  *  - **A save never eats a concurrent edit.** Both save paths captured config
  *    from the render closure, awaited, then overwrote the shared draft and
@@ -58,16 +58,21 @@ function draft(overrides: Partial<MissionDraft> = {}): MissionDraft {
 describe("map and editor validate the same thing", () => {
 	// The exact draft shape that produced the deadlock: JSON-Forms materializes
 	// an empty optional block the operator never filled in.
-	const withEmptyTransit = draft({ transit: {} } as Partial<MissionDraft>);
+	const withEmptyArrival = draft({
+		objective: {
+			geometries: [{ feature_id: "zone-1" }],
+			arrival_time: { earliest: "" },
+		},
+	} as Partial<MissionDraft>);
 
 	it("the RAW draft fails validation (the map's old behaviour)", () => {
-		const raw = validateMissionConfig(withEmptyTransit);
+		const raw = validateMissionConfig(withEmptyArrival);
 		expect(raw.some((issue) => issue.severity === "error")).toBe(true);
 	});
 
 	it("the CLEANED draft passes (the editor's behaviour)", () => {
 		expect(
-			isMissionConfigSubmittable(cleanMissionConfig(withEmptyTransit)),
+			isMissionConfigSubmittable(cleanMissionConfig(withEmptyArrival)),
 		).toBe(true);
 	});
 
@@ -75,7 +80,7 @@ describe("map and editor validate the same thing", () => {
 		// Both widgets now validate `cleanMissionConfig(draft)`. That only gives
 		// one answer if cleaning twice equals cleaning once — otherwise the map's
 		// pre-save check and the editor's could still diverge.
-		const once = cleanMissionConfig(withEmptyTransit);
+		const once = cleanMissionConfig(withEmptyArrival);
 		expect(JSON.stringify(cleanMissionConfig(once))).toBe(
 			JSON.stringify(once),
 		);
@@ -84,7 +89,15 @@ describe("map and editor validate the same thing", () => {
 	it("the map's merged save output also validates clean", () => {
 		const merged = cleanMissionConfig(
 			hydrateMissionDraft(
-				mergeStoredMission(draft({ transit: {} } as never), draft()),
+				mergeStoredMission(
+					draft({
+						objective: {
+							geometries: [{ feature_id: "zone-1" }],
+							arrival_time: { earliest: "" },
+						},
+					} as never),
+					draft(),
+				),
 			),
 		);
 		expect(isMissionConfigSubmittable(merged)).toBe(true);
@@ -146,12 +159,15 @@ describe("a save never clobbers a concurrent edit", () => {
 	});
 
 	it("the in-flight signature follows what the save WRITES", () => {
-		// The old narrow signature ignored `transit`, because the map's write
-		// never touched it. The write is now the whole draft, so an edit to
-		// `transit` mid-save is a real conflict and must read as one.
+		// The old narrow signature ignored every field the map's write never
+		// touched. The write is now the whole draft, so an edit to one of those
+		// mid-save is a real conflict and must read as one.
 		const a = draft();
 		const b = draft({
-			transit: { geofence_maximum_coverage: true },
+			objective: {
+				geometries: [{ feature_id: "zone-1" }],
+				line_of_sight_propagation: true,
+			},
 		} as never);
 		expect(missionDraftSignature(a)).not.toBe(missionDraftSignature(b));
 	});
@@ -199,13 +215,11 @@ describe("the map's save persists the draft, and destroys nothing stored", () =>
 		expect(getMissionDraft("m1")!.name).toBe("Recon");
 	});
 
-	it("an UNKNOWN stored block survives the save — nothing renders `transit`", () => {
-		// `transit` / `start` / `arrival_time` have no UI at all right now, so
-		// the save is the only thing standing between them and deletion. The
-		// server copy carries them; the draft has never seen them.
+	it("an UNKNOWN stored block survives the save: nothing renders `arrival_time`", () => {
+		// `arrival_time` has no UI at all right now, so the save is the only
+		// thing standing between it and deletion. The server copy carries it;
+		// the draft has never seen it.
 		const stored = draft({
-			transit: { desired_vehicle_constraints: { max_speed: 3 } },
-			start: { geometry: { feature_id: "s" } },
 			objective: {
 				geometries: [{ feature_id: "zone-1" }],
 				arrival_time: {
@@ -224,10 +238,6 @@ describe("the map's save persists the draft, and destroys nothing stored", () =>
 
 		expect(outcome).toBe("committed");
 		// What went on the wire still carries every one of them…
-		expect(body.transit).toEqual({
-			desired_vehicle_constraints: { max_speed: 3 },
-		});
-		expect(body.start).toEqual({ geometry: { feature_id: "s" } });
 		expect(
 			(body.objective as Record<string, unknown>).arrival_time,
 		).toEqual({ earliest: "t0", target: "t1", latest: "t2" });
@@ -240,10 +250,46 @@ describe("the map's save persists the draft, and destroys nothing stored", () =>
 			string,
 			unknown
 		>;
-		expect(after.transit).toEqual({
-			desired_vehicle_constraints: { max_speed: 3 },
-		});
 		expect(after.some_backend_field).toBe(42);
+	});
+
+	it("a mission stored with the retired fields loads, saves, and loses them", () => {
+		// `transit`, `start` and the objective's formation keys are read by
+		// nothing in the C2. A mission stored before their removal still has
+		// them: it must open clean, save without an error, and be written
+		// without them (the save replaces the stored document).
+		const stored = draft({
+			transit: {
+				desired_vehicle_constraints: { max_speed: 3, max_jerk: 1 },
+				vehicle_formation: 2,
+				optimalization: { road_usage: 50 },
+			},
+			start: { geometry: { feature_id: "s" }, vehicle_formation: 9 },
+			objective: {
+				geometries: [{ feature_id: "zone-1" }],
+				vehicle_formation: 3,
+				vehicle_formation_distance: 4,
+			},
+		} as never);
+		setMissionDraft(hydrateMissionDraft(stored));
+		expect(isMissionDraftDirty("m1")).toBe(false);
+
+		const { outcome, merged } = mapSave(stored);
+		const body = merged as unknown as Record<string, unknown>;
+
+		expect(outcome).toBe("committed");
+		expect(isMissionConfigSubmittable(merged)).toBe(true);
+		expect("transit" in body).toBe(false);
+		expect("start" in body).toBe(false);
+		expect(body.objective).toEqual({
+			geometries: [{ feature_id: "zone-1" }],
+		});
+		const after = getMissionDraft("m1")! as unknown as Record<
+			string,
+			unknown
+		>;
+		expect("transit" in after).toBe(false);
+		expect(isMissionDraftDirty("m1")).toBe(false);
 	});
 
 	it("persists what the GRAPH compiled into the draft, not a map-panel copy", () => {
@@ -290,8 +336,9 @@ describe("the map's save persists the draft, and destroys nothing stored", () =>
 				(d) =>
 					({
 						...d,
-						transit: {
-							desired_vehicle_constraints: { max_speed: 1 },
+						objective: {
+							...d.objective,
+							line_of_sight_propagation: true,
 						},
 					}) as unknown as MissionDraft,
 			),
@@ -302,9 +349,10 @@ describe("the map's save persists the draft, and destroys nothing stored", () =>
 			string,
 			unknown
 		>;
-		expect(after.transit).toEqual({
-			desired_vehicle_constraints: { max_speed: 1 },
-		});
+		expect(
+			(after.objective as Record<string, unknown>)
+				.line_of_sight_propagation,
+		).toBe(true);
 		expect(isMissionDraftDirty("m1")).toBe(true);
 	});
 });
@@ -318,6 +366,7 @@ describe("missionContentEquals", () => {
 			behavior: a.behavior,
 			name: a.name,
 			mission_id: a.mission_id,
+			// A retired key: cleaning drops it whatever it holds.
 			transit: {},
 		} as unknown as MissionDraft;
 		expect(missionContentEquals(a, b)).toBe(true);
