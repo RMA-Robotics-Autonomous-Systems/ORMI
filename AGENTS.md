@@ -42,7 +42,7 @@ Typecheck, lint and tests are the floor, not the proof. Many rules in `.claude/r
 - **Secrets** come from env / `docker-compose.yml`, never source, logs or commits.
 - **Commit messages** carry no `Co-Authored-By` trailer or any other agent/tool attribution. Keep the message to the change itself.
 - **Work vs knowledge.** Work in progress (plans, next steps, open bugs, status, deferred items) lives in GitHub milestones and issues (`gh`), never in repo files or Stele. Knowledge (decisions with their reasons, documentation) lives in Stele under `project/ormi`, and never carries status or to-dos. A finished issue that produced a durable decision leaves a Stele note; a decision that creates work leaves an issue. Reference the issue in commits/PRs. Code comments never cite plan docs, phase numbers or issue-local labels.
-- **Architecture lockstep.** Stele `project/ormi/model` is the architecture model (containers, plugins, datasources, relationships). A structural change (container, component, datasource, plugin, data-flow edge) updates the matching `model/` notes in the same piece of work.
+- **Architecture lockstep.** Stele `project/ormi/model` is the architecture model: LikeC4 `c4` notes (elements, relations and views, read with `c4_views` / `c4_view` / `c4_element`) plus one prose note per element. A structural change (container, component, datasource, plugin, data-flow edge) updates the c4 notes and the element's prose note in the same piece of work, and `c4_check` stays clean.
 - JSDoc on exported/shared modules; typed, stable public APIs. No side effects in render, no heavy logic in components, no overly broad context providers.
 
 ## The 10 implementation patterns
@@ -81,7 +81,7 @@ Path-scoped: Claude Code loads a file when it reads or edits a matching path. Ot
 ## Reference docs
 
 - `apps/web/content/docs/`: `Data-Flow.md`, `Plugin-System.md`, `Widgets.md`, `Dashboard-System.md`, `Map-Layers.md`, and the `*-API.md` references.
-- Stele `project/ormi`: decisions, documentation and the architecture model (`model/`).
+- Stele `project/ormi`: decisions, documentation, and the LikeC4 architecture model and views (`model/`).
 
 ## Definition of done
 
