@@ -15,4 +15,4 @@ If the user pastes an error message, explain the likely cause and propose a fix 
 
 Some changes only fail outside `next dev`: run `bun run build` for worker, plugin-registry or compiler-sensitive changes, the Playwright suite for C2 flows, and a real browser with local storage cleared for first-open UI paths. Report which of these you ran and which you did not.
 
-When the change alters structure (a component, plugin, datasource or data-flow edge), update the Stele LikeC4 model in `project/ormi/model`; when it settles a durable rule, add it to the matching `.claude/rules/` file.
+When the change alters structure (a component, plugin, datasource or data-flow edge), update the Stele LikeC4 model in `project/ormi/architecture`; when it settles a durable rule, add it to the matching `.claude/rules/` file.

@@ -147,5 +147,5 @@ Use `export.tsx` if the file contains JSX. Add `"use client"` when the definitio
 - [ ] Topic claims registered for widgets a topic click should open; publish slots marked.
 - [ ] `src/ui-copy.test.ts` present; `definition-defaults` test passes.
 - [ ] `typecheck`, `lint`, `test` and `build` pass; the plugin works in a browser.
-- [ ] Stele `model/plugins` updated.
+- [ ] Stele `architecture/c4-model-plugins` updated.
 - [ ] No core changes, no hardcoded secrets.

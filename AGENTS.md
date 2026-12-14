@@ -24,4 +24,4 @@ Run from the repo root.
 - `apps/web/content/docs` is a git submodule (the GitHub wiki): commit doc changes there as well as bumping the pointer.
 - Commit messages carry no `Co-Authored-By` trailer or other tool attribution.
 - Work in progress (plans, next steps, bugs, status) goes in GitHub issues and milestones (`gh`), never in repo files or Stele. Stele `project/ormi` holds knowledge only: decisions with their reasons, and documentation. Code comments never cite plans or phase numbers.
-- The architecture is described only by the LikeC4 model in Stele `project/ormi/model` (`c4_views`, `c4_view`, `c4_element`). A structural change (new or changed component, plugin, datasource or data-flow edge) updates those c4 notes and keeps `c4_check` clean.
+- The architecture is described only by the LikeC4 model in Stele `project/ormi/architecture` (`c4_views`, `c4_view`, `c4_element`). A structural change (new or changed component, plugin, datasource or data-flow edge) updates those c4 notes and keeps `c4_check` clean.
