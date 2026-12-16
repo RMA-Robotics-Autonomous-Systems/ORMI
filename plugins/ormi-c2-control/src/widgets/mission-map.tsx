@@ -196,6 +196,7 @@ import {
 } from "./editor-keys";
 import { undoNoticeFor, type UndoNotice } from "./undo-notice";
 import { UndoNoticeBar } from "./undo-notice-bar";
+import { NewMapDialog } from "./new-map-dialog";
 import {
 	getMissionContacts,
 	selectContact,
@@ -2480,6 +2481,9 @@ function keyEventOf(event: KeyboardEvent): EditorKeyEvent {
  */
 const FINISH_CLICK_GRACE_MS = 250;
 
+/** How long a confirmation such as "Map “X” created" stays over the map. */
+const NOTICE_MS = 4000;
+
 /** Inner body once the CRUD call definitions are resolved. */
 function MissionMapBody(props: {
 	mapUrl: string;
@@ -2979,6 +2983,18 @@ function MissionMapBody(props: {
 	/** A mission asset deleted at once, with the Undo that puts it back. */
 	const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
 	const [busy, setBusy] = useState(false);
+	/** Whether the New map dialog is open. */
+	const [newMapOpen, setNewMapOpen] = useState(false);
+	/**
+	 * A short confirmation shown over the map ("Map “X” created"), cleared by
+	 * itself after {@link NOTICE_MS}.
+	 */
+	const [notice, setNotice] = useState<string | null>(null);
+	useEffect(() => {
+		if (!notice) return;
+		const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+		return () => clearTimeout(timer);
+	}, [notice]);
 	/** What a running OpenStreetMap import is doing, shown over the map. */
 	const [osmProgress, setOsmProgress] = useState<string | null>(null);
 	/**
@@ -4793,28 +4809,33 @@ function MissionMapBody(props: {
 		[selectedMap, props.featuresAddDef, importOsmBuildings, beginOsmFetch],
 	);
 
-	/** Create a new map (prompt for a name); select it on success. */
-	const createMap = useCallback(async () => {
-		if (!props.mapsCreateDef) {
-			setError("This C2 cannot create maps.");
-			return;
-		}
-		if (typeof window === "undefined") return;
-		const name = window.prompt("New map name")?.trim();
-		if (!name) return;
-		setBusy(true);
-		const result = await mapsCreateCall.execute({ name });
-		setBusy(false);
-		if (!result.success) {
-			// 409 already-exists surfaces verbatim from the transport.
-			setError(result.error ?? "Failed to create map");
-			return;
-		}
-		setError(null);
-		await refetchMaps();
-		// pickMap: an open mission with no assets moves to the new map.
-		pickMap(name);
-	}, [props.mapsCreateDef, mapsCreateCall, refetchMaps, pickMap]);
+	/**
+	 * Create a new map named in the New map dialog; select it on success.
+	 * Resolves to null on success, or the message the dialog shows when the
+	 * C2 refuses (the dialog stays open, so it never goes to the bottom bar).
+	 */
+	const createMap = useCallback(
+		async (name: string): Promise<string | null> => {
+			if (!props.mapsCreateDef) return "This C2 cannot create maps.";
+			setBusy(true);
+			const result = await mapsCreateCall.execute({ name });
+			setBusy(false);
+			if (!result.success) {
+				// A refused name may be a map created since the list was
+				// read: refresh it so the name check names it too.
+				void refetchMaps();
+				return result.error ?? "Failed to create map";
+			}
+			setError(null);
+			setNewMapOpen(false);
+			await refetchMaps();
+			// pickMap: an open mission with no assets moves to the new map.
+			pickMap(name);
+			setNotice(`Map “${name}” created`);
+			return null;
+		},
+		[props.mapsCreateDef, mapsCreateCall, refetchMaps, pickMap],
+	);
 
 	/**
 	 * Delete the selected map, then reselect the first map. The caller confirms
@@ -6698,100 +6719,188 @@ function MissionMapBody(props: {
 					</ToggleGroupItem>
 				</ToggleGroup>
 
-				{/* The mission's one history, shared with the node editor;
-				    an open shape's own steps come first. Kept while the plan
-				    is approved, disabled. */}
-				{missionScope && (
+				<Separator
+					orientation="vertical"
+					className="data-[orientation=vertical]:h-6"
+				/>
+
+				{/* Three clusters, in the order an operator works: the map
+				    (pick, create, delete, import), then the Draw cluster (what
+				    to draw, its shape, Draw, Snap, adjacent so arming a tool is
+				    one short move from choosing it), then what is open and its
+				    history. The same order in both contexts: a mission's
+				    objectives are map assets, so the map picker, the
+				    feature-type picker and the import affordances are how an
+				    operator authors for a mission too. */}
+				<Select
+					value={selectedMap || undefined}
+					onValueChange={pickMap}
+					disabled={missionMapFixed}
+				>
+					<SelectTrigger
+						size="sm"
+						className="w-44 max-w-full any-pointer-coarse:min-h-11"
+						title={
+							missionMapFixed
+								? "Map locked to this mission"
+								: undefined
+						}
+					>
+						<SelectValue placeholder="Map" />
+					</SelectTrigger>
+					<SelectContent>
+						{maps.map((m) => (
+							<SelectItem key={m.name} value={m.name}>
+								{m.name} ({m.feature_count})
+							</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+				{!viewOnly && (
 					<>
 						<Button
-							size="icon-sm"
-							variant="ghost"
+							size={compactToolbar ? "icon-sm" : "sm"}
+							variant="outline"
+							aria-label="New map"
 							className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
-							aria-label="Undo"
 							title={
-								undoHereLabel
-									? `Undo: ${undoHereLabel} (Ctrl+Z)`
-									: "Undo (Ctrl+Z)"
+								missionMapFixed
+									? "Map locked to this mission"
+									: undefined
 							}
-							disabled={busy || !canUndoHere}
-							onClick={() => pressUndo("undo")}
+							disabled={
+								busy || !props.mapsCreateDef || missionMapFixed
+							}
+							onClick={() => setNewMapOpen(true)}
 						>
-							<Undo2 />
+							<Plus />
+							{compactToolbar ? null : "New map"}
 						</Button>
 						<Button
 							size="icon-sm"
-							variant="ghost"
-							className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
-							aria-label="Redo"
-							title={
-								redoHereLabel
-									? `Redo: ${redoHereLabel} (Ctrl+Shift+Z)`
-									: "Redo (Ctrl+Shift+Z)"
+							variant="outline"
+							className="text-destructive any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
+							disabled={
+								busy ||
+								!selectedMap ||
+								!props.mapsDeleteDef ||
+								missionMapFixed
 							}
-							disabled={busy || !canRedoHere}
-							onClick={() => pressUndo("redo")}
+							title={
+								missionMapFixed
+									? "Map locked to this mission"
+									: "Delete map"
+							}
+							aria-label="Delete map"
+							onClick={requestDeleteMap}
 						>
-							<Redo2 />
+							<Trash2 />
 						</Button>
 					</>
 				)}
+				{/* Import ▾ — roads or risk-from-buildings into the picked
+				    geofence. Disabled (with a tooltip) until a geofence is
+				    picked; hidden in read-only mode. */}
+				{!viewOnly && (
+					<TooltipProvider>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								{/* span keeps the tooltip working while
+								    the trigger is disabled */}
+								<span>
+									<DropdownMenu>
+										<DropdownMenuTrigger asChild>
+											<Button
+												size="sm"
+												variant="outline"
+												className="any-pointer-coarse:min-h-11"
+												disabled={
+													busy ||
+													!importGeofence ||
+													!props.featuresAddDef
+												}
+											>
+												<Download />
+												Import
+												<ChevronDown />
+											</Button>
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="start">
+											<DropdownMenuItem
+												onSelect={() => {
+													if (importGeofence)
+														void requestImportOsmRoads(
+															importGeofence,
+														);
+												}}
+											>
+												Import OSM roads
+											</DropdownMenuItem>
+											<DropdownMenuItem
+												onSelect={() => {
+													if (importGeofence)
+														void requestImportOsmBuildings(
+															importGeofence,
+														);
+												}}
+											>
+												Import risk from buildings
+											</DropdownMenuItem>
+										</DropdownMenuContent>
+									</DropdownMenu>
+								</span>
+							</TooltipTrigger>
+							{!importGeofence && (
+								<TooltipContent>
+									Pick a geofence first
+								</TooltipContent>
+							)}
+						</Tooltip>
+					</TooltipProvider>
+				)}
+				<Badge variant="secondary">{features.length} features</Badge>
 
-				{/* Draw, and what is open. There is no tool to arm for
-				    anything else: a click on a feature selects it and opens
-				    it for editing. The label keeps its width when empty, so
-				    opening a feature never re-wraps the toolbar. */}
+				{/* Feature-type buttons — each implies its draw geometry
+				    (road → line, geofence/risk → polygon). */}
 				{!viewOnly && (
 					<>
 						<Separator
 							orientation="vertical"
 							className="data-[orientation=vertical]:h-6"
 						/>
-						{/* Armed: the primary fill, the same size and label, so
-						    the toolbar never moves. */}
-						<Button
-							size="sm"
-							variant={drawArmed ? "default" : "outline"}
-							aria-pressed={drawArmed}
-							className="any-pointer-coarse:min-h-11"
-							disabled={!canEdit}
-							onClick={toggleDraw}
+						{/* A Select, not a ToggleGroup: the C2 now
+						    accepts six feature types (the three asset
+						    types — waypoint, zone, cue — joined the
+						    three terrain ones), and six labelled
+						    toggles push every control to their right
+						    off a laptop-width toolbar. The map picker
+						    beside it is already a Select, so this is
+						    the toolbar's existing vocabulary for "one
+						    of a list". */}
+						<Select
+							value={mapFeatureType}
+							onValueChange={(value) => {
+								if (isFeatureType(value))
+									setMapFeatureType(value);
+							}}
 						>
-							<PenLine />
-							Draw
-						</Button>
-						{/* On by default; kept per browser. Holding Alt
-						    (Option) bypasses it, which needs a keyboard, so
-						    this is the control. */}
-						<Button
-							size={compactToolbar ? "icon-sm" : "sm"}
-							variant={snapEnabled ? "secondary" : "outline"}
-							aria-pressed={snapEnabled}
-							className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
-							aria-label="Snap"
-							title={
-								snapEnabled
-									? `Snap on. Hold ${snapBypassKey} to place freely.`
-									: "Snap off"
-							}
-							onClick={toggleSnap}
-						>
-							<Magnet
-								className={
-									snapEnabled ? "text-primary" : undefined
-								}
-							/>
-							{compactToolbar ? null : "Snap"}
-						</Button>
-						<span
-							role="status"
-							className={`truncate text-xs text-muted-foreground ${compactToolbar ? "w-24" : "w-40"}`}
-							title={editLabel || undefined}
-						>
-							{editLabel || null}
-						</span>
+							<SelectTrigger
+								size="sm"
+								className="w-40 max-w-full any-pointer-coarse:min-h-11"
+								aria-label="Feature type to draw"
+							>
+								<SelectValue placeholder="Feature type" />
+							</SelectTrigger>
+							<SelectContent>
+								{FEATURE_TYPES.map((type) => (
+									<SelectItem key={type} value={type}>
+										{FEATURE_TYPE_LABELS[type]}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
 					</>
 				)}
-
 				{/* Shape buttons — the geometry the Draw tool authors. In map-editor it
 				    is constrained by the feature_type (road → line only, hidden;
 				    geofence/risk → polygon or rectangle); in mission the operator
@@ -6836,195 +6945,110 @@ function MissionMapBody(props: {
 						))}
 					</ToggleGroup>
 				)}
-
-				<Separator
-					orientation="vertical"
-					className="data-[orientation=vertical]:h-6"
-				/>
-
-				{/* The asset row renders in BOTH contexts: a mission's objectives
-				    are map assets now, so the map picker, the feature-type
-				    picker and the import affordances are how an operator
-				    authors for a mission too. */}
-				<>
-					<Select
-						value={selectedMap || undefined}
-						onValueChange={pickMap}
-						disabled={missionMapFixed}
-					>
-						<SelectTrigger
+				{/* Draw and Snap. There is no tool to arm for anything else:
+				    a click on a feature selects it and opens it for editing. */}
+				{!viewOnly && (
+					<>
+						{/* Armed: the primary fill, the same size and label, so
+						    the toolbar never moves. */}
+						<Button
 							size="sm"
-							className="w-44 max-w-full any-pointer-coarse:min-h-11"
-							title={
-								missionMapFixed
-									? "Map locked to this mission"
-									: undefined
-							}
+							variant={drawArmed ? "default" : "outline"}
+							aria-pressed={drawArmed}
+							className="any-pointer-coarse:min-h-11"
+							disabled={!canEdit}
+							onClick={toggleDraw}
 						>
-							<SelectValue placeholder="Map" />
-						</SelectTrigger>
-						<SelectContent>
-							{maps.map((m) => (
-								<SelectItem key={m.name} value={m.name}>
-									{m.name} ({m.feature_count})
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-					{!viewOnly && (
-						<>
-							<Button
-								size={compactToolbar ? "icon-sm" : "sm"}
-								variant="outline"
-								aria-label="New map"
-								className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
-								title={
-									missionMapFixed
-										? "Map locked to this mission"
-										: undefined
+							<PenLine />
+							Draw
+						</Button>
+						{/* On by default; kept per browser. Holding Alt
+						    (Option) bypasses it, which needs a keyboard, so
+						    this is the control. */}
+						<Button
+							size={compactToolbar ? "icon-sm" : "sm"}
+							variant={snapEnabled ? "secondary" : "outline"}
+							aria-pressed={snapEnabled}
+							className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
+							aria-label="Snap"
+							title={
+								snapEnabled
+									? `Snap on. Hold ${snapBypassKey} to place freely.`
+									: "Snap off"
+							}
+							onClick={toggleSnap}
+						>
+							<Magnet
+								className={
+									snapEnabled ? "text-primary" : undefined
 								}
-								disabled={
-									busy ||
-									!props.mapsCreateDef ||
-									missionMapFixed
-								}
-								onClick={() => void createMap()}
-							>
-								<Plus />
-								{compactToolbar ? null : "New map"}
-							</Button>
-							<Button
-								size="icon-sm"
-								variant="outline"
-								className="text-destructive any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
-								disabled={
-									busy ||
-									!selectedMap ||
-									!props.mapsDeleteDef ||
-									missionMapFixed
-								}
-								title={
-									missionMapFixed
-										? "Map locked to this mission"
-										: "Delete map"
-								}
-								aria-label="Delete map"
-								onClick={requestDeleteMap}
-							>
-								<Trash2 />
-							</Button>
-						</>
-					)}
-					<Badge variant="secondary">
-						{features.length} features
-					</Badge>
-					{/* Feature-type buttons — each implies its draw geometry
-					    (road → line, geofence/risk → polygon). */}
-					{!viewOnly && (
-						<>
-							<Separator
-								orientation="vertical"
-								className="data-[orientation=vertical]:h-6"
 							/>
-							{/* A Select, not a ToggleGroup: the C2 now
-							    accepts six feature types (the three asset
-							    types — waypoint, zone, cue — joined the
-							    three terrain ones), and six labelled
-							    toggles push every control to their right
-							    off a laptop-width toolbar. The map picker
-							    beside it is already a Select, so this is
-							    the toolbar's existing vocabulary for "one
-							    of a list". */}
-							<Select
-								value={mapFeatureType}
-								onValueChange={(value) => {
-									if (isFeatureType(value))
-										setMapFeatureType(value);
-								}}
-							>
-								<SelectTrigger
-									size="sm"
-									className="w-40 max-w-full any-pointer-coarse:min-h-11"
-									aria-label="Feature type to draw"
-								>
-									<SelectValue placeholder="Feature type" />
-								</SelectTrigger>
-								<SelectContent>
-									{FEATURE_TYPES.map((type) => (
-										<SelectItem key={type} value={type}>
-											{FEATURE_TYPE_LABELS[type]}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
-						</>
-					)}
-					{/* Import ▾ — roads or risk-from-buildings into the picked
-					    geofence. Disabled (with a tooltip) until a geofence is
-					    picked; hidden in read-only mode. */}
-					{!viewOnly && (
-						<TooltipProvider>
-							<Tooltip>
-								<TooltipTrigger asChild>
-									{/* span keeps the tooltip working while
-									    the trigger is disabled */}
-									<span>
-										<DropdownMenu>
-											<DropdownMenuTrigger asChild>
-												<Button
-													size="sm"
-													variant="outline"
-													className="any-pointer-coarse:min-h-11"
-													disabled={
-														busy ||
-														!importGeofence ||
-														!props.featuresAddDef
-													}
-												>
-													<Download />
-													Import
-													<ChevronDown />
-												</Button>
-											</DropdownMenuTrigger>
-											<DropdownMenuContent align="start">
-												<DropdownMenuItem
-													onSelect={() => {
-														if (importGeofence)
-															void requestImportOsmRoads(
-																importGeofence,
-															);
-													}}
-												>
-													Import OSM roads
-												</DropdownMenuItem>
-												<DropdownMenuItem
-													onSelect={() => {
-														if (importGeofence)
-															void requestImportOsmBuildings(
-																importGeofence,
-															);
-													}}
-												>
-													Import risk from buildings
-												</DropdownMenuItem>
-											</DropdownMenuContent>
-										</DropdownMenu>
-									</span>
-								</TooltipTrigger>
-								{!importGeofence && (
-									<TooltipContent>
-										Pick a geofence first
-									</TooltipContent>
-								)}
-							</Tooltip>
-						</TooltipProvider>
-					)}
-					{context === "mission" && (
-						<Badge variant="secondary">
-							{missionGeometryFc.features.length} objectives
-						</Badge>
-					)}
-				</>
+							{compactToolbar ? null : "Snap"}
+						</Button>
+					</>
+				)}
+
+				{(!viewOnly || missionScope) && (
+					<Separator
+						orientation="vertical"
+						className="data-[orientation=vertical]:h-6"
+					/>
+				)}
+				{/* What is open. The label keeps its width when empty, so
+				    opening a feature never re-wraps the toolbar. */}
+				{!viewOnly && (
+					<span
+						role="status"
+						className={`truncate text-xs text-muted-foreground ${compactToolbar ? "w-24" : "w-40"}`}
+						title={editLabel || undefined}
+					>
+						{editLabel || null}
+					</span>
+				)}
+
+				{/* The mission's one history, shared with the node editor;
+				    an open shape's own steps come first. Kept while the plan
+				    is approved, disabled. */}
+				{missionScope && (
+					<>
+						<Button
+							size="icon-sm"
+							variant="ghost"
+							className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
+							aria-label="Undo"
+							title={
+								undoHereLabel
+									? `Undo: ${undoHereLabel} (Ctrl+Z)`
+									: "Undo (Ctrl+Z)"
+							}
+							disabled={busy || !canUndoHere}
+							onClick={() => pressUndo("undo")}
+						>
+							<Undo2 />
+						</Button>
+						<Button
+							size="icon-sm"
+							variant="ghost"
+							className="any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11"
+							aria-label="Redo"
+							title={
+								redoHereLabel
+									? `Redo: ${redoHereLabel} (Ctrl+Shift+Z)`
+									: "Redo (Ctrl+Shift+Z)"
+							}
+							disabled={busy || !canRedoHere}
+							onClick={() => pressUndo("redo")}
+						>
+							<Redo2 />
+						</Button>
+					</>
+				)}
+
+				{context === "mission" && (
+					<Badge variant="secondary">
+						{missionGeometryFc.features.length} objectives
+					</Badge>
+				)}
 
 				<PlannerStatusBadge status={plannerStatus} />
 
@@ -7104,6 +7128,15 @@ function MissionMapBody(props: {
 					{error && (
 						<div className="text-xs text-destructive bg-background/95 border-destructive/40 px-2 py-1 shrink-0">
 							{error}
+						</div>
+					)}
+					{notice && (
+						<div
+							role="status"
+							className="flex items-center gap-2 text-xs bg-background/95 border-success/40 px-2 py-1 shrink-0"
+						>
+							<Check className="size-3.5 text-success" />
+							{notice}
 						</div>
 					)}
 					<UndoNoticeBar
@@ -7528,6 +7561,12 @@ function MissionMapBody(props: {
 			<EditorContextMenu
 				menu={shownMapMenu}
 				onClose={() => setMapMenu(null)}
+			/>
+			<NewMapDialog
+				open={newMapOpen}
+				onOpenChange={setNewMapOpen}
+				maps={maps}
+				onCreate={createMap}
 			/>
 			<AlertDialog
 				open={confirmState != null}
